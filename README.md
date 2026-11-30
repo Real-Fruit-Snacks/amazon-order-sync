@@ -25,6 +25,7 @@ Set-ExecutionPolicy -Scope Process Bypass; & "$env:LOCALAPPDATA\Programs\amazon-
 - [Usage, Linux/Offline Install, Sample Output & Known Issues](docs/USAGE.md)
 - [Full Guide & Configuration](docs/guide.md) · [HTTP API](docs/api.md)
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+- [Issues](https://github.com/Real-Fruit-Snacks/amazon-order-sync/issues): questions and bug reports
 
 ## License
 
