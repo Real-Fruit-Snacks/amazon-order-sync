@@ -3,7 +3,7 @@
 //
 // Each order becomes a packing slip (the fields the extension reads from an order card) and the
 // note, line by line. Every slip field and note line carries data-f, so the page script can light
-// a field and print the lines that came from it.
+// a field and highlight the lines that came from it.
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -67,6 +67,7 @@ function bodyLine(line) {
 
 function note(md) {
     const lines = md.replace(/\n$/, '').split('\n');
+    const bodyFields = { 'Order Date': 'date', 'Total': 'total', 'Status': 'status', 'Ship To': 'ship_to' };
     let fence = 0;
     return lines.map((line) => {
         let f = 'body', html;
@@ -75,7 +76,13 @@ function note(md) {
             const m = line.match(/^([a-z_]+): (.*)$/);
             f = (m && FIELD[m[1]]) || 'items';
             html = m ? `<span class="t-k">${m[1]}</span>: ${yamlValue(m[2])}` : esc(line);
-        } else html = bodyLine(line);
+        } else {
+            const label = line.match(/^\*\*([^:]+):\*\*/);
+            if (line.startsWith('# Order ')) f = 'order_id';
+            else if (label && bodyFields[label[1]]) f = bodyFields[label[1]];
+            else if (/^### |^!\[image\]/.test(line)) f = 'items';
+            html = bodyLine(line);
+        }
         return `<span class="ln" data-f="${f}">${html}</span>`;
     }).join('\n');
 }
@@ -110,21 +117,20 @@ export function render(orders, notes) {
             const review = posted
                 ? `<span class="rv on">Review posted, ${esc(it.review_rating)} of 5</span>`
                 : '<span class="rv">No review yet</span>';
-            return `<li><span class="nm">${esc(it.name)}</span><span class="meta">${esc(it.brand)} · ${esc(it.current_price)} · ${esc(it.asin)}</span>${review}</li>`;
+            return `<span class="item"><span class="nm">${esc(it.name)}</span><span class="meta">${esc(it.brand)} · ${esc(it.current_price)} · ${esc(it.asin)}</span>${review}</span>`;
         }).join('');
         return `<div class="order" data-i="${i}"${i ? ' hidden' : ''}>
-<p class="route" data-f="route" aria-label="Filed in ${esc(folder)}"><span>Orders</span><i>/</i><span>${esc(year)}</span><i>/</i><b>${esc(month)}</b></p>
 <article class="slip" aria-label="Order ${esc(o.order_id)}, as the extension reads it from your order history">
-<i class="scan" aria-hidden="true"></i>
-<div class="sf s-id" data-f="order_id"><span class="k">Order #</span><span class="v">${esc(o.order_id)}</span><svg class="bars" viewBox="0 0 ${bars.width} 1" preserveAspectRatio="none" aria-hidden="true"><path d="${bars.d}"/></svg></div>
-<div class="s-row"><div class="sf" data-f="date"><span class="k">Order placed</span><span class="v">${esc(o.date)}</span></div><div class="sf" data-f="total"><span class="k">Total</span><span class="v">${esc(o.total)}</span></div></div>
-<div class="sf s-status" data-f="status"><span class="k">Status</span><span class="v">${esc(o.status)}</span></div>
-<div class="sf" data-f="ship_to"><span class="k">Ship to</span><span class="v">${esc(o.ship_to)}</span></div>
-<div class="sf s-items" data-f="items"><span class="k">${o.items.length === 1 ? '1 item' : `${o.items.length} items`}</span><ol>${items}</ol></div>
+<h3 class="paper">Packing slip</h3>
+<button type="button" class="sf s-id" aria-pressed="false" data-f="order_id"><span class="k">Order #</span><span class="v">${esc(o.order_id)}</span><svg class="bars" viewBox="0 0 ${bars.width} 1" preserveAspectRatio="none" aria-hidden="true"><path d="${bars.d}"/></svg></button>
+<div class="s-row"><button type="button" class="sf" aria-pressed="false" data-f="date"><span class="k">Order placed</span><span class="v">${esc(o.date)}</span></button><button type="button" class="sf" aria-pressed="false" data-f="total"><span class="k">Total</span><span class="v">${esc(o.total)}</span></button></div>
+<button type="button" class="sf s-status" aria-pressed="false" data-f="status"><span class="k">Status</span><span class="v">${esc(o.status)}</span></button>
+<button type="button" class="sf" aria-pressed="false" data-f="ship_to"><span class="k">Ship to</span><span class="v">${esc(o.ship_to)}</span></button>
+<button type="button" class="sf s-items" aria-pressed="false" data-f="items"><span class="k">${o.items.length === 1 ? '1 item' : `${o.items.length} items`}</span><span class="item-list">${items}</span></button>
 </article>
-<div class="file">
-<p class="file-tab"><span class="file-name"><span class="dir">${esc(folder)}/</span>${esc(file)}</span><span class="saved">Saved</span></p>
-<pre class="note" tabindex="0" aria-label="${esc(file)}"><code>${note(notes[rel])}</code></pre>
+<div class="file rfs-code-card">
+<h3 class="file-tab rfs-code-head"><span class="saved">Markdown</span><span class="file-name"><span class="dir">${esc(folder)}/</span>${esc(file)}</span></h3>
+<pre class="note" tabindex="0" role="region" aria-label="${esc(file)}"><code>${note(notes[rel])}</code></pre>
 </div>
 </div>`;
     }).join('\n') + '\n';

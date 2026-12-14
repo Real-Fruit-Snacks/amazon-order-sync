@@ -24,22 +24,40 @@ const REVIEW_CHECK_QUEUE_CAP: usize = 20;
 
 pub const DASHBOARD_HTML: &str = include_str!("../server/dashboard.html");
 
+/// Only the bundled UI files below are served. Never turn a request path into
+/// a filesystem path. The binary carries a complete dashboard for offline use.
+fn dashboard_asset(path: &str) -> Resp {
+    let (mime, bytes): (&str, &[u8]) = match path {
+        "/ui/dashboard.js" => ("text/javascript", include_bytes!("../server/dashboard.js")),
+        "/ui/dashboard.css" => ("text/css", include_bytes!("../server/dashboard.css")),
+        "/ui/rfs.css" => ("text/css", include_bytes!("../docs/rfs.css")),
+        "/ui/rfs-components.css" => ("text/css", include_bytes!("../docs/rfs-components.css")),
+        "/ui/rfs-motion.js" => ("text/javascript", include_bytes!("../docs/rfs-motion.js")),
+        "/ui/rfs-icons.svg" => ("image/svg+xml", include_bytes!("../docs/rfs-icons.svg")),
+        "/ui/parcel.svg" => ("image/svg+xml", include_bytes!("../docs/assets/parcel.svg")),
+        "/ui/dawn.png" => ("image/png", include_bytes!("../docs/assets/afterglow-dark-static.png")),
+        "/ui/day.png" => ("image/png", include_bytes!("../docs/assets/afterglow-light-static.png")),
+        _ => return err(404, "Not found"),
+    };
+    Resp::raw(200, mime, bytes.to_vec()).header("Cache-Control", "no-cache")
+}
+
 pub fn font(name: &str) -> Option<&'static [u8]> {
     Some(match name {
-        "big-shoulders-stencil-latin.woff2" => include_bytes!("../server/fonts/big-shoulders-stencil-latin.woff2"),
-        "albert-sans-latin.woff2" => include_bytes!("../server/fonts/albert-sans-latin.woff2"),
-        "azeret-mono-latin.woff2" => include_bytes!("../server/fonts/azeret-mono-latin.woff2"),
+        "big-shoulders-stencil-latin.woff2" => include_bytes!("../docs/fonts/big-shoulders-stencil-latin.woff2"),
+        "albert-sans-latin.woff2" => include_bytes!("../docs/fonts/albert-sans-latin.woff2"),
+        "azeret-mono-latin.woff2" => include_bytes!("../docs/fonts/azeret-mono-latin.woff2"),
         _ => return None,
     })
 }
 
 pub fn icon(name: &str) -> Option<&'static [u8]> {
     Some(match name {
-        "apple-touch-icon.png" => include_bytes!("../server/icons/apple-touch-icon.png"),
-        "favicon.ico" => include_bytes!("../server/icons/favicon.ico"),
-        "icon-192.png" => include_bytes!("../server/icons/icon-192.png"),
-        "icon-512.png" => include_bytes!("../server/icons/icon-512.png"),
-        "icon.svg" => include_bytes!("../server/icons/icon.svg"),
+        "apple-touch-icon.png" => include_bytes!("../docs/apple-touch-icon.png"),
+        "favicon.ico" => include_bytes!("../docs/favicon.ico"),
+        "icon-192.png" => include_bytes!("../docs/icon-192.png"),
+        "icon-512.png" => include_bytes!("../docs/icon-512.png"),
+        "icon.svg" => include_bytes!("../docs/icon.svg"),
         _ => return None,
     })
 }
@@ -349,7 +367,12 @@ fn route(app: &App, req: &mut Req) -> Resp {
             headless.clear_history();
             Resp::json(200, &json!({ "ok": true }))
         }
+        ("GET", "/api/archive-summary") => {
+            let (count, modified) = store.archive_summary();
+            Resp::json(200, &json!({"count": count, "modified": modified.map(js::jnum)}))
+        }
         ("GET", "/api/orders") => orders_route(app),
+        ("GET", _) if p.starts_with("/ui/") => dashboard_asset(p),
         ("GET", _) if req.url.starts_with("/assets/") => serve_asset(store, &pathname),
         ("GET", _) if req.url.starts_with("/fonts/") => serve_embedded(&pathname, "/fonts/", |n, ext| {
             if ext != "woff2" {
@@ -380,7 +403,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
                         return Ok(err(400, "Invalid asin"));
                     }
                     let posted = prop(&payload, "posted") == Some(&Value::Bool(true));
-                    let Some((file, content)) = store.find_latest_note_with_asin(&safe) else {
+                    let Some((file, content)) = store.review_note(&safe, prop(&payload, "orderId")) else {
                         return Ok(err(404, "ASIN not found in any order note"));
                     };
                     let (updated, changed) = notes::set_checkbox(&content, &safe, posted);
@@ -412,7 +435,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
                 Ok(r) => r,
                 Err(resp) => return Ok(resp),
             };
-            let Some((file, content)) = store.find_latest_note_with_asin(&safe) else {
+            let Some((file, content)) = store.review_note(&safe, prop(&payload, "orderId")) else {
                 return Ok(err(404, "ASIN not found in any order note"));
             };
             let Some(updated) = notes::update_review_block(&content, &safe, title, text, rating) else {
@@ -599,7 +622,10 @@ fn route(app: &App, req: &mut Req) -> Resp {
                 err(500, &e)
             }
         },
-        ("GET", "/") | ("GET", "/dashboard") => Resp::raw(200, "text/html; charset=utf-8", DASHBOARD_HTML.as_bytes().to_vec()),
+        ("GET", "/") | ("GET", "/dashboard") => {
+            Resp::raw(200, "text/html; charset=utf-8", DASHBOARD_HTML.replace("{{version}}", VERSION).into_bytes())
+                .header("Cache-Control", "no-store")
+        }
         _ => err(404, "Not found"),
     }
 }
@@ -780,7 +806,7 @@ fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     if !gemini::VALID_TONES.contains(&tone.as_str()) {
         return Ok(err(400, &format!("Invalid tone: must be one of {}", gemini::VALID_TONES.join(", "))));
     }
-    let Some((file, content)) = store.find_latest_note_with_asin(&safe) else {
+    let Some((file, content)) = store.review_note(&safe, prop(payload, "orderId")) else {
         return Ok(err(404, "ASIN not found in any order note"));
     };
     let Some(loc) = notes::find_item_block(&content, &safe) else {

@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.1.0] — 2026-12-14
+
+- A new parcel and receipt icon identifies the tray, dashboard, browser extension and project page. The Windows executable now includes its icon and version resources.
+- The dashboard adds keyboard navigation, a monthly spending chart with separate currency totals, recent purchases and clearer review controls. The extension shows the local archive count without retrieving all your order notes.
+- Saving, regenerating or marking a review now targets the selected order when you bought the same item more than once. Existing clients can omit `orderId` to use the most recent purchase.
+- The Windows tray opens review drafts and sync history directly. Clicking a notification opens the local dashboard. Double-clicking the tray icon still opens Amazon.
+- Cached product images now resolve in Markdown editors from dated and undated order notes. Existing notes pick up corrected image paths on their next sync.
+- The Windows installer checks that the app and extension versions match and supports `-NoShortcut`. Linux removal preserves files that did not ship with the app. Both installers keep notes and settings.
+- The project page pairs interactive packing slips with the exact Markdown the app saved. The downloads include both themes of the dashboard screenshots and offline guides.
+
 ## [3.0.3] — 2026-11-24
 
 Upgraded application, tray, local dashboard, and browser extension icons to the canonical Cyclorama Dawn `v2.1.0` monogram tile.

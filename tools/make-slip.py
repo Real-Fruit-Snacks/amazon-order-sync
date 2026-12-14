@@ -1,4 +1,4 @@
-"""Draw the README picture: docs/assets/slip-dark.svg and slip-light.svg.
+"""Draw the usage guide illustration in docs/assets/slip-dark.svg and slip-light.svg.
 
 A packing slip for a made-up order sits next to the note the server wrote for it. In a 14 s loop a
 scan runs down the next order's slip, each field lights as the scan reaches it, the frontmatter lines
@@ -26,14 +26,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS = os.path.join(ROOT, "docs", "fonts")
 OUT = os.path.join(ROOT, "docs", "assets")
 
-# RFS Cyclorama Dawn v2.1.0 (LX 263 Dark and LX 512 Light). The slip is paper in both.
+# RFS Cyclorama Dawn v3.1.2 (LX 263 Dark and LX 512 Light). The slip is paper in both.
 THEMES = {
-    "dark": dict(bg="#050507", line="#242834", file="#07080B", tab="#161820", ink="#F2F4F8", mute="#8F95A6",
-                 key="#FFC247", yes="#3DDC97", no="#FF5C6C", ember="#FF9254", steel="#1F547A", beacon="#F06E2B",
-                 paper="#F2F4F8", pink="#050507", pmint="#15794D", beam="#FF9254", hl="#FFC247"),
-    "light": dict(bg="#F5F7F9", line="#CBD3DD", file="#FFFFFF", tab="#E9EEF3", ink="#11141B", mute="#535B69",
-                  key="#885800", yes="#15794D", no="#B91C2E", ember="#AD3D0A", steel="#164669", beacon="#BD4811",
-                  paper="#FFFFFF", pink="#11141B", pmint="#15794D", beam="#AD3D0A", hl="#FFC247"),
+    "dark": dict(bg="#050507", line="#333441", file="#08080B", tab="#14141A", ink="#F4F5F8", mute="#B3B5C0",
+                 key="#74B8E8", yes="#3DDC97", no="#FF5C6C", ember="#FF9254", steel="#1F547A", beacon="#F06E2B",
+                 paper="#F4F5F8", pink="#050507", pmint="#15794D", beam="#FF9254", hl="#FFC247"),
+    "light": dict(bg="#F5F7F9", line="#CBD3DD", file="#FFFFFF", tab="#E3E8EE", ink="#0D1016", mute="#474D59",
+                  key="#164669", yes="#15794D", no="#B91C2E", ember="#AD3D0A", steel="#164669", beacon="#BD4811",
+                  paper="#FFFFFF", pink="#0D1016", pmint="#15794D", beam="#AD3D0A", hl="#FFC247"),
 }
 
 W, H = 1000, 580
@@ -207,8 +207,8 @@ def build(theme, orders, notes):
              f'<linearGradient id="fadev" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="{c["file"]}" stop-opacity="0"/><stop offset="1" stop-color="{c["file"]}"/></linearGradient></defs>')
     o.append(f'<rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="12" fill="{c["bg"]}" stroke="{c["line"]}"/>')
     o.append(f'<rect x="1" y="1" width="{W - 2}" height="3" fill="url(#hz)" clip-path="url(#plate)"/>')
-    o.append(text("AMAZON-ORDER-SYNC", W - 40, 50, 11, F["label"], c["mute"], ls=0.1, anchor="end"))
-    o.append(text("MADE-UP ORDERS, REAL OUTPUT", W - 40, 70, 11, F["label"], c["mute"], ls=0.1, anchor="end"))
+    o.append(text("AMAZON ORDER SYNC", W - 40, 50, 11, F["label"], c["mute"], ls=0.1, anchor="end"))
+    o.append(text("SAMPLE ORDERS", W - 40, 70, 11, F["label"], c["mute"], ls=0.1, anchor="end"))
     o.append(f'<rect x="{fx + .5}" y="{fy + .5}" width="{fw - 1}" height="{fh - 1}" rx="6" fill="{c["file"]}" stroke="{c["line"]}"/>')
     o.append(f'<g clip-path="url(#win)"><rect x="{fx}" y="{fy}" width="{fw}" height="{tab}" fill="{c["tab"]}"/></g>')
     o.append(f'<rect x="{fx}" y="{fy + tab}" width="{fw}" height="1" fill="{c["line"]}"/>')
@@ -303,7 +303,7 @@ def build(theme, orders, notes):
         lx = sx + 16
         g.append(text("ORDER #", lx, sy + 24, 10, F["label"], c["pink"], ls=0.08))
         g.append(f'<rect x="{sx + sw - 134}" y="{sy + 11}" width="118" height="19" rx="2" fill="none" stroke="{c["pink"]}" stroke-width="1.5"/>')
-        g.append(text("MADE-UP ORDER", sx + sw - 75, sy + 24.5, 9.5, F["label"], c["pink"], ls=0.06, anchor="middle"))
+        g.append(text("SAMPLE ORDER", sx + sw - 75, sy + 24.5, 9.5, F["label"], c["pink"], ls=0.06, anchor="middle"))
         g.append(text(order["order_id"], lx, sy + 55, 29, F["big"], c["pink"], ls=0.03))
         g.append(barcode(order["order_id"], lx, sy + 64, sw - 32, 24, c["pink"]))
         g.append(text("ORDER PLACED", lx, sy + 98 + 21, 9.5, F["label"], c["pink"], ls=0.08))
@@ -356,7 +356,7 @@ def build(theme, orders, notes):
 
     # subtle fade over the bottom edge (the note goes on)
     o.append(f'<g clip-path="url(#win)"><rect x="{fx}" y="{fy + fh - 46}" width="{fw}" height="46" fill="url(#fadev)"/></g>')
-    o.append(text("THE NOTE GOES ON: THE ITEMS, THEIR FEATURES, A REVIEW SECTION EACH", fx + 16, fy + fh - 14, 9.2, F["label"], c["mute"], ls=0.06))
+    o.append(text("EACH ITEM HAS A SECTION FOR FEATURES AND YOUR REVIEW", fx + 16, fy + fh - 14, 9.2, F["label"], c["mute"], ls=0.06))
 
     rules = "".join(f".{k}{{animation:{k} {CYCLE}s step-end infinite}}" for k, _ in base)
     for i in SHOW:
@@ -374,6 +374,8 @@ orders = json.load(open(os.path.join(ROOT, "tools", "samples.json"), encoding="u
 notes = {}
 for dirpath, _, files in os.walk(os.path.join(ROOT, "docs", "samples", "Orders")):
     for name in files:
+        if not name.endswith(".md"):
+            continue
         p = os.path.join(dirpath, name)
         notes[os.path.relpath(p, os.path.join(ROOT, "docs", "samples")).replace(os.sep, "/")] = open(p, encoding="utf-8").read()
 for theme in THEMES:

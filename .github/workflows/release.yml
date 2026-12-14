@@ -1,17 +1,10 @@
-# Push a tag vX.Y.Z (matching Cargo.toml and the top of CHANGELOG.md) to publish a release. Run it
-# by hand (workflow_dispatch) to build and check every download without publishing.
-# No artifacts between jobs (they count against the account's Actions storage): the Windows job
-# builds the Windows zip and the dev kit, checks both with the network cut off and creates a draft
-# release; the Linux job builds the tarball, checks it with the network cut off, adds it and
-# SHA256SUMS.txt and publishes the release.
-# Versions come from tools/versions.json, the file ci.yml and the dev kit read.
+# Build the offline packages at a reviewed commit. The maintainer verifies the
+# downloads and publishes the release with their own GitHub account.
 name: release
 on:
-  push:
-    tags: ["v*.*.*"]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 env:
   # cargo-about writes THIRD-PARTY-LICENSES.txt. Pinned, with the checksums of its
   # release archives from github.com/EmbarkStudios/cargo-about/releases.
@@ -92,7 +85,13 @@ jobs:
           New-Item -ItemType Directory -Force $d | Out-Null
           Copy-Item target/release/amazon-order-sync.exe (Join-Path $d 'AmazonOrderSync.exe')
           Copy-Item -Recurse browser-extension $d
+          New-Item -ItemType Directory -Force "$d/docs/assets","$d/docs/fonts" | Out-Null
+          Copy-Item docs/*.md "$d/docs"
+          Copy-Item docs/fonts/OFL.txt "$d/docs/fonts"
+          Copy-Item docs/assets/cover-*.svg,docs/assets/slip-*.svg,docs/assets/dashboard-*.webp "$d/docs/assets"
+          Copy-Item -Recurse docs/samples "$d/docs"
           Copy-Item install.ps1, import-old-notes.ps1, config.example.json, LICENSE, THIRD-PARTY-LICENSES.txt, README.md, CHANGELOG.md $d
+          if ((Get-Item "$d/AmazonOrderSync.exe").VersionInfo.ProductVersion -ne '${{ steps.pins.outputs.version }}') { throw 'Version resource missing' }
           Compress-Archive -Path "$d/*" -DestinationPath amazon-order-sync-windows.zip
           Write-Host ("amazon-order-sync-windows.zip: {0:N1} MB" -f ((Get-Item amazon-order-sync-windows.zip).Length / 1MB))
       - name: Build the dev kit
@@ -130,6 +129,12 @@ jobs:
               if ($o.version -ne '${{ steps.pins.outputs.version }}') { throw "/api/orders: $($o | ConvertTo-Json -Compress -Depth 2)" }
               $dash = Invoke-WebRequest http://127.0.0.1:27483/ -UseBasicParsing -TimeoutSec 10
               if ($dash.Content -notmatch 'Amazon Order Sync') { throw 'The dashboard did not load.' }
+              $summary = Invoke-RestMethod http://127.0.0.1:27483/api/archive-summary -TimeoutSec 10
+              if ($summary.count -ne 0) { throw 'Expected a new archive.' }
+              foreach ($file in 'dashboard.js','dashboard.css','rfs-icons.svg','parcel.svg','dawn.png','day.png') {
+                  $asset = Invoke-WebRequest "http://127.0.0.1:27483/ui/$file" -UseBasicParsing -TimeoutSec 10
+                  if (-not $asset.RawContentLength) { throw "Missing $file" }
+              }
               Write-Host "OK: AmazonOrderSync.exe $($h.version) (pid $($h.pid)) is the tray and the server, and answers /api/health, /api/orders and /."
           } catch {
               foreach ($f in 'tray.log', 'server.log') { if (Test-Path "$logs\$f") { Write-Host "--- $f"; Get-Content "$logs\$f" -Tail 40 } }
@@ -186,6 +191,8 @@ jobs:
           Write-Host "PSScriptAnalyzer $($m[0].Version) from $($m[0].ModuleBase)"
           cargo test --offline --locked
           cargo build --release --offline --locked
+          node --check server/dashboard.js
+          node --check docs/script.js
           node --check browser-extension/background.js
           node --check browser-extension/content.js
           node --check browser-extension/popup.js
@@ -221,16 +228,16 @@ jobs:
           Add-Content $env:GITHUB_OUTPUT "sums<<SUMS_END"
           Add-Content $env:GITHUB_OUTPUT $lines
           Add-Content $env:GITHUB_OUTPUT "SUMS_END"
-      - name: Release notes and draft release
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          v="${{ steps.pins.outputs.version }}"
-          awk -v v="$v" 'index($0, "## [" v "]") == 1 {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes-file notes.md \
-            amazon-order-sync-windows.zip "amazon-order-sync-$v-dev-windows-x64.zip"
+      - name: Save the verified Windows packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: aos-windows
+          path: |
+            amazon-order-sync-windows.zip
+            amazon-order-sync-${{ steps.pins.outputs.version }}-dev-windows-x64.zip
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
   linux:
     needs: windows
     runs-on: ubuntu-latest
@@ -264,6 +271,11 @@ jobs:
           mkdir -p dist/amazon-order-sync
           cp target/x86_64-unknown-linux-musl/release/amazon-order-sync dist/amazon-order-sync/
           cp -r browser-extension install.sh amazon-order-sync.service config.example.json LICENSE THIRD-PARTY-LICENSES.txt README.md CHANGELOG.md dist/amazon-order-sync/
+          mkdir -p dist/amazon-order-sync/docs/{assets,fonts}
+          cp docs/*.md dist/amazon-order-sync/docs/
+          cp docs/fonts/OFL.txt dist/amazon-order-sync/docs/fonts/
+          cp docs/assets/{cover-*.svg,slip-*.svg,dashboard-*.webp} dist/amazon-order-sync/docs/assets/
+          cp -r docs/samples dist/amazon-order-sync/docs/
           tar czf amazon-order-sync-linux.tar.gz -C dist amazon-order-sync
           ls -l amazon-order-sync-linux.tar.gz
       - name: "Offline check: the Linux program runs"
@@ -292,10 +304,13 @@ jobs:
           { printf '%s\n' "$WINDOWS_SUMS" | tr -d '\r'; sha256sum amazon-order-sync-linux.tar.gz; } | sort -k 2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
           test "$(wc -l < SHA256SUMS.txt)" -eq 3
-      - name: Upload and publish
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release upload "$GITHUB_REF_NAME" amazon-order-sync-linux.tar.gz SHA256SUMS.txt
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+      - name: Save the verified Linux package and all checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: aos-linux
+          path: |
+            amazon-order-sync-linux.tar.gz
+            SHA256SUMS.txt
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error

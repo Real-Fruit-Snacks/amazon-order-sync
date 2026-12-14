@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Run it from the unzipped kit:
-      powershell -ExecutionPolicy Bypass -File offline\setup.ps1
+      .\offline\setup.ps1
   It:
     1. Checks the toolchains the kit leaves out (Rust, Node.js and Python;
        Git, PowerShell 7 and ShellCheck are optional) and says what is
@@ -240,7 +240,7 @@ Write-Host @"
   'install.ps1', 'import-old-notes.ps1', 'tools\build-dev-kit.ps1', 'tools\dev-kit\setup.ps1' | ForEach-Object { Invoke-ScriptAnalyzer -Path `$_ -Settings .\PSScriptAnalyzerSettings.psd1 -Severity Error,Warning }
   shellcheck install.sh                  # if ShellCheck is installed
 
-  # the samples and the README picture: CI fails if these change any file
+  # the samples and the usage guide illustration: CI fails if these change any file
   node tools\make-samples.mjs
   .venv\Scripts\python.exe tools\make-slip.py
 

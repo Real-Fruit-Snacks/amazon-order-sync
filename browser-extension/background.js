@@ -1,6 +1,6 @@
-// Amazon Order Sync service worker (v2.2.0).
+// Amazon Order Sync service worker.
 //
-// The only code in the extension that talks to the local server. Content
+// Forward requests from content scripts to the local server. Content
 // scripts ask it with chrome.runtime.sendMessage({aos: 'fetch', ...}); its
 // requests carry this extension's own origin (chrome-extension://<id>, fixed
 // by the "key" in manifest.json), which is the only extension origin the

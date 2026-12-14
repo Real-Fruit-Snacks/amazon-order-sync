@@ -1,6 +1,6 @@
 # Amazon Order Sync guide
 
-Everything the README leaves out: configuration, the dashboard, headless sync, review drafts, Windows and Linux specifics, and troubleshooting. The HTTP API is in [api.md](api.md).
+Start with the [installation and upgrade guide](USAGE.md). This guide covers settings, the dashboard, scheduled runs and review drafts. The [HTTP API](api.md) documents the local endpoints.
 
 ## Windows and Linux
 
@@ -15,16 +15,12 @@ Everything the README leaves out: configuration, the dashboard, headless sync, r
 
 ## Installing
 
-The README has the install commands. What the installers do:
+**Windows** supports Windows PowerShell 5.1 and PowerShell 7. Run `.\install.ps1` in the extracted ZIP folder. This folder is the installation.
 
-**Windows, `install.ps1`** (Windows PowerShell 5.1 or PowerShell 7, run from the folder the release zip was expanded into):
-
-1. Checks the folder has `AmazonOrderSync.exe` and `browser-extension\`. That is the whole app: nothing is downloaded and nothing else is installed. (It says so if a `node\` or `server\` folder from 2.3.0 or older is still there; nothing uses them now.)
-2. Creates `%APPDATA%\amazon-order-sync\config.json` on first run, with notes in `%USERPROFILE%\AmazonOrders`. An existing config is never changed.
-3. Registers `AmazonOrderSync.exe` to start with Windows (the `AmazonOrderSync` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) and puts a shortcut on the desktop.
-4. Stops any running server and tray app, starts the new tray app and waits for `/api/health`.
-
-Options: `-NotesPath D:\Somewhere` (new configs only), `-NoAutostart`, `-Uninstall`. Rerun it after expanding a newer release over the same folder.
+1. The installer checks the executable and extension versions. Quit any copy running from a different folder before proceeding.
+2. It creates `%APPDATA%\amazon-order-sync\config.json` on first run with notes under `%USERPROFILE%\AmazonOrders`. Use `-NotesPath` to choose a different folder for a new configuration.
+3. By default it adds a desktop shortcut and registers the tray app to start at sign-in. Use `-NoShortcut` or `-NoAutostart` to skip those steps.
+4. It restarts this installation and checks `/api/health` before reporting success.
 
 **Linux, `install.sh`**: copies the `amazon-order-sync` program and `browser-extension/` to `~/.local/share/amazon-order-sync/` (from a source checkout with Rust installed it builds the program first), installs and starts the systemd user service `amazon-order-sync.service`, creates `~/.config/amazon-order-sync/config.json` (mode 0600) if missing, and checks `/api/health`. It is idempotent; rerun it to upgrade. Load the extension from `~/.local/share/amazon-order-sync/browser-extension/` so upgrades reach it.
 
@@ -38,7 +34,7 @@ The program needs Rust (the version in `tools/versions.json`; on Windows the MSV
 cargo build --release
 ```
 
-That writes `target/release/amazon-order-sync` (`.exe` on Windows; the release zip names it `AmazonOrderSync.exe`). It finds the extension in a `browser-extension` folder next to it or in a folder above it, which in a checkout is the repo's own (or set `AOS_EXTENSION_DIR`). Run `amazon-order-sync serve` for the server alone, in the foreground, on any OS; on Windows the program with no arguments is the tray app. Tests: `cargo test` for the internals, then `node --test tests/server.test.js` for the HTTP API against the built program. Icons: `python3 tools/make-icons.py`, with a clone of Real-Fruit-Snacks/rfs-brand next to this repo. To build and test with no network, use the dev kit attached to each release: [Developing offline](../CONTRIBUTING.md#developing-offline).
+That writes `target/release/amazon-order-sync` (`.exe` on Windows; the release zip names it `AmazonOrderSync.exe`). It finds the extension in a `browser-extension` folder next to it or in a folder above it, which in a checkout is the repo's own (or set `AOS_EXTENSION_DIR`). Run `amazon-order-sync serve` for the server alone, in the foreground, on any OS; on Windows the program with no arguments is the tray app. Tests: `cargo test` for the internals, then `node --test tests/server.test.js` for the HTTP API against the built program. Icons: `python3 tools/make-icons.py`, with a clone of Real-Fruit-Snacks/rfs-brand next to this repo. To build and test with no network, use the dev kit attached to each release: [Developing offline](https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/CONTRIBUTING.md#developing-offline).
 
 ## Configuration
 
@@ -73,7 +69,7 @@ run with mode `0600`.
 | `browserPath`           | Optional. Explicit browser binary; empty = autodetect on `PATH`.         |
 | `notificationsEnabled`  | Optional. Desktop notifications via `notify-send`. Default `true`.      |
 | `reviewCheckIntervalDays` | Optional. Days between helpful-vote/review checks. Default `7`.        |
-| `reviewCutoffDays`        | Optional. Unposted items from orders older than this are flagged `beyondCutoff`, hidden in Needs Review behind a **SHOW OLDER** chip, and skipped by the review-check queue (posted items are unaffected). Default `60`; `0` disables. |
+| `reviewCutoffDays`        | Optional. Unposted items from orders older than this are flagged `beyondCutoff`, hidden in Reviews behind a **SHOW OLDER** chip, and skipped by the review-check queue (posted items are unaffected). Default `60`; `0` disables. |
 | `geminiDailyLimit`      | Optional. Positive int, daily Gemini request budget. Default `1000` — set it to your AI Studio tier's daily quota. |
 | `geminiModel`           | Optional. Gemini model id for drafts. Default `gemini-3.1-flash-lite`; try `gemini-3.1-flash` for more specific drafts at higher cost per request. |
 | `geminiTemperature`     | Optional. 0–2, default `0.9`. Higher = more varied phrasing. |
@@ -117,39 +113,20 @@ tab shows live usage.
 ## Usage
 
 1. Open your Amazon **order history** page.
-2. Click the extension icon and press **Sync Current Page**, or **Auto-Sync All
-   Pages** to walk every page automatically.
-3. Orders appear as Markdown notes under `~/AmazonOrders/Orders/`, one per
-   order, with frontmatter arrays (brand, price, asin, url, reviewed, rating)
-   and a per-item review section.
-4. Open the dashboard at <http://127.0.0.1:27483/>.
+2. Choose **Sync current page** or **Sync all pages** in the extension. The extension shows the archive count and when the newest note was modified.
+3. Check `~/AmazonOrders/Orders/` for a file per order. Each note includes the items and a place for reviews.
+4. Select **Open dashboard** or visit <http://127.0.0.1:27483/>.
 
 ### Dashboard
 
-The dashboard is a self-contained page that reads `GET /api/orders` (a JSON
-export of every order note, rescanned on each request) and renders four tabs:
+The server bundles the dashboard and its assets. It reads order notes through `GET /api/orders`. Choose the theme button for a light view. Press `/` outside an editor to search.
 
-- **Overview**: total orders, lifetime spend, pending/ready/posted review
-  counts, a 12-month spending chart, recent activity, and **EXPORT** links
-  (CSV/JSON) that download your full order history. Once posted reviews have
-  helpful votes, a **REVIEW PERFORMANCE** panel charts votes per review tinted
-  by the generation tone and names your most helpful tone and rating — the
-  Review Studio then defaults its tone picker to your best-performing tone
-  (explicit choices always win).
-- **Sync freshness**: when your notes are older than `syncReminderDays`, an
-  amber banner on every tab reminds you to re-run a sync; otherwise a quiet
-  "synced Xd ago" label sits in the topbar.
-- **Orders**: every order grouped by year and month with live search (press
-  `/` to focus), status pills, per-item thumbnails, and state badges. Posted
-  items can be flipped back with **Mark not posted**.
-- **Needs Review** (Review Studio): every unposted item with its AI draft in
-  an editable form — title field, auto-growing body, and a 1-5 star picker.
-  **SAVE DRAFT** writes your edits into the note, **REGENERATE** produces a
-  fresh AI draft at the chosen rating, plus **Copy review**, **Leave review
-  on Amazon**, and **Mark posted**. For large backfilled inboxes the tab
-  renders in batches of 50 (respecting the filter/search) with a
-  **LOAD MORE** button — select-all and bulk actions still cover every
-  matching item, rendered or not.
+- **Overview** shows orders, review counts, recent activity and monthly spending. If orders have different currencies, select a currency to compare totals. The chart keeps currencies separate. Use the month controls to inspect a value. **CSV** and **JSON** export the archive. Review performance appears when posted reviews have helpful votes.
+- **Orders** groups your purchases by year and month. Search by item, brand or order number. Use **Mark not posted** to correct a review status.
+- **Sync** controls the next run, shows recent history and displays logs. When a login expires, return to Overview and choose **Set up login**.
+- **Reviews** lets you edit the title, body and rating of an unposted review. **Save draft** updates the selected purchase, even if you bought the same item twice. **Load more** shows the next batch of items. **Select all** applies to every match, including those below the current batch. Check the selected count before a bulk edit.
+
+A reminder appears when notes are older than `syncReminderDays`. Saving a review in the app updates the local file. You decide what to submit on Amazon.
 
 ### Backfill import (full order history)
 
@@ -187,12 +164,12 @@ Setup:
 
 1. Install a browser (`sudo pacman -S chromium`, or set `browserPath`).
 2. Run `~/.local/share/amazon-order-sync/amazon-order-sync --setup-headless`
-   (or press **SETUP LOGIN** in the dashboard when offered) and log into
+   (or press **Set up login** in the dashboard when offered) and log into
    Amazon in the window that opens, then close it.
 3. Set `"autoSyncEnabled": true` in the config and restart the service
    (`systemctl --user restart amazon-order-sync`). Trigger a manual run any
-   time with the dashboard's **SYNC NOW** button or `POST /api/sync-now`.
-   During a run the button becomes **STOP SYNC**, aborting the run via
+   time with the dashboard's **Sync now** button or `POST /api/sync-now`.
+   During a run the button becomes **Stop sync**, aborting the run via
    `POST /api/sync-stop`.
 
 **Security note:** the dedicated browser profile holds a logged-in Amazon
@@ -206,30 +183,27 @@ the session gone).
 When a headless run reports `login-required` (your Amazon session expired),
 sync locks down until you log in again:
 
-- **Buttons lock.** START SYNC, REVIEW CHECK NOW, and the Overview SYNC NOW
-  are disabled with an explaining tooltip; an amber `LOG IN REQUIRED — RUN
-  SETUP LOGIN FIRST` hint shows on the SYNC tab and SETUP LOGIN is
-  highlighted as the required action.
+- **Sync actions pause.** Start sync, Review check now and Sync now stay unavailable. Choose **Set up login** on Overview to reconnect.
 - **The scheduler pauses.** No automatic retries (and no repeated failure
   notifications) while the session is known-expired — the skip is logged at
   most once per day.
-- **SETUP LOGIN clears it.** Pressing **SETUP LOGIN** (200) resets the gate
+- **Set up login clears it.** Pressing **Set up login** (200) resets the gate
   immediately and unlocks the buttons; the next run then gets a chance, and
   any successful run keeps the gate clear. The API equivalents return
-  `409 {error:'login-required — run SETUP LOGIN first', guidance}` while
+  `409 {error:'login-required — run Set up login first', guidance}` while
   blocked.
 
 #### Troubleshooting headless stalls
 
 A stalled headless run used to be silent: zero extension log lines, zero
-orders, ending only when you pressed **STOP SYNC** or the 6-minute timeout
+orders, ending only when you pressed **Stop sync** or the 6-minute timeout
 fired. Three defenses now catch each root cause:
 
 - **Expired Amazon session → `login-required`.** Amazon redirects the run to
   `/ap/signin`; the extension now matches that page, recognizes the run's
   `#aos-autosync` / `#aos-reviewcheck` fragment (fragments survive the
   redirect), and reports `login-required` within seconds. Fix: run
-  **SETUP LOGIN** and log in again.
+  **Set up login** and log in again.
 - **Stale browser profile locks.** A SIGTERM/SIGKILLed headless browser can
   leave `SingletonLock`/`SingletonSocket`/`SingletonCookie` behind, and the
   next launch stalls waiting on the dead owner's lock. The server deletes
@@ -241,9 +215,9 @@ fired. Three defenses now catch each root cause:
   *successful* work disarms this watchdog — a completed (2xx) order write or
   extension log lines; a sync POST that fails (400/500) no longer counts as
   activity. Fix, in order:
-  1. run **SETUP LOGIN** and confirm the orders page loads while logged in,
+  1. run **Set up login** and confirm the orders page loads while logged in,
   2. if it persists, delete `~/.local/share/amazon-order-sync/browser-profile`
-     and run **SETUP LOGIN** again,
+     and run **Set up login** again,
   3. make sure Brave Shields are down for amazon.com in the setup window.
 
 #### Headless run progress logging
@@ -262,16 +236,16 @@ doing:
 - `Browser exited early (code N) — crash or profile issue` — the sync
   browser process quit before the run finished. The run settles within
   seconds as `browser-exited — the sync browser closed unexpectedly`
-  (instead of waiting out the watchdog) with guidance: run **SETUP LOGIN**
+  (instead of waiting out the watchdog) with guidance: run **Set up login**
   and check the window opens and stays open; if it closes instantly,
   delete `~/.local/share/amazon-order-sync/browser-profile` and run
-  **SETUP LOGIN** again; make sure your browser is up to date.
+  **Set up login** again; make sure your browser is up to date.
 
 #### Stuck "already running"
 
 If the dashboard insists a sync is already running and nothing can start
 (a wedged busy flag or a residual server inconsistency after a failed
-run), recovery is one click: **press STOP SYNC once.** It always POSTs
+run), recovery is one click: **press Stop sync once.** It always POSTs
 `/api/sync-stop` — even when only the local button state says "running" —
 and the server force-clears a stuck run flag, answering
 `200 {ok:true, recovered:true}` (logged as
@@ -302,39 +276,17 @@ With `notificationsEnabled` (default `true`) the server fires
 - headless syncs that finished with orders synced (`N orders synced`),
 - headless run failures (with the error).
 
-### SYNC tab (sync control room)
+### Sync tab
 
-The dashboard's **SYNC** tab (OVERVIEW | ORDERS | SYNC | NEEDS REVIEW) is the
-control room for headless runs:
+Choose how much of the archive to refresh, then select **Start sync**. Use **Review check now** to check posted reviews separately or **Stop sync** to end an active run.
 
-- **CONTROLS** — pick the mode and limits, then **START SYNC** (the same
-  button row also has **REVIEW CHECK NOW** and, during a run, **STOP SYNC**):
-  - `QUICK (skip completed)` skips orders whose note is already complete —
-    no detail/vote fetches for them; `FULL` reprocesses everything.
-  - `MAX ORDERS` caps how many orders one pass posts (`0` = all).
-  - `TIME BUDGET (s)` stops the pass cleanly after that many seconds
-    (`0` = no budget).
-  - `REFRESH PRICES` / `REFRESH REVIEW STATUS+VOTES` / `REFRESH DETAILS`
-    (all on by default): untick to skip those fetches; the server keeps the
-    previously stored values.
-  The options are posted as the `/api/sync-now` body and echoed back by
-  `GET /api/run-options` (the extension reads them once at headless-run
-  start; review-check runs ignore them). The last used options persist in
-  the state file's `lastOptions`.
-- **LIVE LOG** — the daemon's own log lines, polled from
-  `GET /api/logs?after=N` every 2 s while the tab is visible, with local
-  PAUSE / CLEAR VIEW toggles plus **COPY** (copies the visible log text)
-  and **CLEAR** (`POST /api/logs/clear` empties the daemon's ring
-  buffer; only new lines stream afterwards). During headless runs the
-  extension forwards its scrape progress too, shown inline with an `[ext]`
-  prefix.
-- **RUN STATUS + HISTORY** — current run state plus the 20-entry persisted
-  run history (CANCELLED amber, ERROR red).
-- **GUIDANCE** — when a run fails with a known error (expired login, no
-  browser, timeout, Gemini budget), the plain-language fix steps from the
-  `headless.guidance` meta.
-- **GEMINI USAGE** — `used / limit` for the day with a progress bar;
-  hidden when no API key is configured.
+- **Quick** skips completed orders. **Catch-up** handles new orders. **Full** revisits every order in scope.
+- **Max orders** and **Time budget** limit a run by count or seconds. Zero removes that particular limit.
+- Choose whether to refresh prices, review status and votes, or product details. The dashboard saves the last options for the next sync. A review check uses its own settings.
+- The log updates while Sync is visible. You can pause, copy or clear the displayed lines. Clearing the server log requires confirmation and leaves the order notes alone.
+- Run history shows the 20 most recent results. If a known problem interrupts a run, follow the displayed instructions. Daily Gemini usage appears only when you configure a key.
+
+The dashboard sends these options to `POST /api/sync-now`. The extension reads them from `GET /api/run-options` at the start of a scheduled browser session.
 
 ### Review-checker
 
@@ -355,7 +307,7 @@ for an item your notes say is posted (with review content), the server
 records a sighting; a captcha wall or error page is inconclusive and records
 nothing. **Two consecutive empty sightings** confirm the removal: you get
 one desktop notification, the dashboard shows a red `REVIEW MISSING` badge
-(Orders rows and Needs Review cards), and `/api/orders` meta lists the item
+(Orders rows and Reviews cards), and `/api/orders` meta lists the item
 under `missingReviews`. A found review clears the flag, as does the badge's
 dismiss (×) action (`POST /api/dismiss-missing`). Your note is never
 modified — the review text stays, ready to repost.
@@ -370,8 +322,8 @@ it on Amazon yourself.
    delivered item that has none. Without a key, or to start from scratch,
    type under the `> *Write your review for this item below...*` line in the
    note; the placeholder line is dropped on the next sync and your text kept.
-2. Rewrite the draft in the dashboard's Needs Review tab (title, text and
-   star rating) and press **SAVE DRAFT**, or edit the note.
+2. Rewrite the draft in the dashboard's Reviews tab (title, text and
+   star rating) and press **Save draft**, or edit the note.
 3. Press **Leave review on Amazon**. On Amazon's review page the extension
    fills in your saved title, text and rating; check them, then submit.
 4. On the next sync the extension finds the posted review, imports what you
@@ -380,23 +332,12 @@ it on Amazon yourself.
 
 ## Windows tray menu
 
-- **Open dashboard** — `http://127.0.0.1:27483/`
-- **Sync now** — headless run; completion/failure arrives as a toast
-- **Review your purchases on Amazon** (also double-click the icon, or click a notification) — Amazon's review page, where the extension fills in your saved drafts
-- **Set up Amazon login…** — visible browser window on the dedicated profile
-- **Open notes folder / Edit config.json / View server log**
-- **Open browser-extension folder** — for *Load unpacked*
-- **Start with Windows** — toggles the `HKCU\…\Run` entry
-- **Restart server** — after editing `config.json`: stops the server and starts it
-  again with the new settings, without quitting the tray
-- **Quit** — stops the server cleanly, which also kills any headless browser and
-  releases the `.daemon.lock`, and removes the icon
-
-The server runs inside the tray app, so there is no separate process to watch or
-restart; its output goes to `server.log`. If the tray app starts and a server is
-already answering on the port (say one from an older install) it uses that one
-instead of starting a second on the same notes folder, and takes over if it goes
-away; **Quit** stops that server too.
+- **Open dashboard**, **Review drafts** and **Sync controls and history** open the corresponding local views. Clicking a notification opens the dashboard.
+- **Open notes folder** takes you to the archive. **Open extension folder** shows the directory for **Load unpacked**.
+- **Review purchases on Amazon** opens Amazon in your browser. Double-clicking the tray icon does the same.
+- **Sync now** starts a run. **Set up Amazon login** opens the dedicated browser profile.
+- **Edit config.json**, **View server log** and **Restart server** let you inspect and apply changes.
+- **Start with Windows** controls sign-in registration. **Quit and stop server** ends the tray app and local service.
 
 ## Troubleshooting on Windows
 
@@ -436,9 +377,11 @@ away; **Quit** stops that server too.
   whitelist the asset server will serve (the saved extension is derived from
   the Content-Type, not the URL), and bodies are capped at 5 MB — anything
   else is skipped.
-- Product names, brands, and feature text are sent to the Gemini API only when
-  you configure a key. Nothing else ever leaves your machine.
+- Sync contacts Amazon and retrieves product images. A configured Gemini key enables external drafting. For a draft, Google may receive the product name, brand, listing features, up to three public reviews and up to three of your posted reviews. Use `styleExemplars: false` to omit personal examples. To disable Gemini, leave `geminiApiKey` empty and unset `GEMINI_API_KEY`.
+- Keep the browser profile, order files, configuration, logs and exported files private. Back them up before an upgrade. Quit the tray app before running `import-old-notes.ps1`.
 
 ## Uninstall
 
-Windows: `install.ps1 -Uninstall`, then delete the install folder. Linux: `./install.sh --uninstall` stops and disables the service and removes the installed server and extension. Neither touches your notes, the config file or the headless browser profile (your Amazon login); delete those yourself if you want them gone.
+On Windows run `.\install.ps1 -Uninstall` in the installation folder. It stops this copy and removes its own startup entry and shortcut. Review the files in that folder before removing them. On Linux run `bash ./install.sh --uninstall` from the extracted release folder. It removes the user service, program and packaged extension files.
+
+Remove the unpacked extension in your browser. Both installers retain your notes, settings and the separate browser profile, which may still contain a signed-in Amazon session.

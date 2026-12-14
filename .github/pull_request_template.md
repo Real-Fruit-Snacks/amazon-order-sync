@@ -1,5 +1,7 @@
-What changed and why, in a sentence or two.
+Describe what changes for a user and how you checked it.
 
 - [ ] `node --test tests/server.test.js` passes
 - [ ] Notes written by the previous version still read and re-sync without losing anything
-- [ ] Version bumped everywhere listed in CONTRIBUTING.md (if this ships)
+- [ ] Interface changes work with a keyboard in dark and light themes
+- [ ] Screenshots and fixtures contain fictional orders only
+- [ ] Version numbers, generated samples and documentation match the change

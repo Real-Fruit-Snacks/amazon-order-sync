@@ -1,22 +1,9 @@
-name        = "amazon-order-sync"
-description = "Syncs your Amazon orders into local Markdown notes"
+# Run python tools/cover.py to render both covers and the social preview.
+name = "Amazon Order Sync"
+description = "Save Amazon orders as local Markdown notes"
 
 [panel]
-kind   = "flow"
-status = ["ok one Order-<id>.md per order"]
-
-[panel.input]
-label = "Order History"
-note  = "Amazon"
-chips = ["orders", "items", "totals"]
-tone  = "steel-ink"
-
-[panel.tool]
-label = "amazon-order-sync"
-note  = "Rust"
-
-[panel.output]
-label = "Markdown Notes"
-note  = "local vault"
-chips = ["Order-<id>.md"]
-tone  = "mint"
+kind = "art"
+file = "landscape-dark.svg"
+file_light = "landscape-light.svg"
+bleed = true

@@ -162,7 +162,7 @@ pub fn notify(msg: &str) {
     {
         let _ = std::process::Command::new("notify-send")
             .arg("Amazon Order Sync")
-            .arg(msg)
+            .arg(if msg.starts_with("Amazon Sync Server running on port ") { "Your local dashboard is ready." } else { msg })
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -706,7 +706,6 @@ impl Store {
             });
         }
 
-        let content = notes::build_note(payload, &extras);
         let mut target = file_path.clone();
         if let Some(existing_file) = existing_file {
             if existing_file != file_path {
@@ -716,6 +715,11 @@ impl Store {
                 }
             }
         }
+        // Use the actual destination, including a previous location when
+        // moving a note into its new month failed.
+        let depth =
+            target.parent().and_then(|dir| dir.strip_prefix(self.vault_path("Orders")).ok()).map_or(0, |rel| rel.components().count());
+        let content = notes::build_note(payload, &extras, depth);
         self.write_markdown_atomic(&target, &content).map_err(|e| io_msg(&e))
     }
 
@@ -800,6 +804,15 @@ impl Store {
         cache.reparsed = reparsed;
     }
 
+    /// The toolbar popup only needs the count and newest modification.
+    /// Skip sorting and copying the notes, names, images and review data.
+    pub fn archive_summary(&self) -> (usize, Option<f64>) {
+        let mut cache = self.scan.lock().unwrap();
+        self.refresh_scan(&mut cache);
+        let newest = cache.files.values().map(|entry| js::math_round(entry.mtime_ms)).filter(|ms| *ms > 0.0).reduce(f64::max);
+        (cache.files.len(), newest)
+    }
+
     /// Parsed orders, newest first.
     pub fn scan_notes(&self) -> Vec<Value> {
         self.scan_notes_mut(|_| {})
@@ -819,6 +832,25 @@ impl Store {
         let mut orders: Vec<&mut Value> = entries.into_iter().map(|e| &mut e.parsed).collect();
         f(&mut orders);
         orders.into_iter().map(|v| v.clone()).collect()
+    }
+
+    /// Dashboard edits identify a single order. Keep product-only requests
+    /// compatible with existing clients, but never fall back to another order
+    /// if a targeted note has gone missing or no longer contains the product.
+    pub fn review_note(&self, asin: &str, order: Option<&Value>) -> Option<(PathBuf, String)> {
+        let Some(order) = order else { return self.find_latest_note_with_asin(asin) };
+        let id = order.as_str()?;
+        if !notes::is_safe_id(id) {
+            return None;
+        }
+        let file = self.find_order_file(id)?;
+        let content = read_text(&file).ok()?;
+        let fm = notes::frontmatter(&content)?;
+        if !notes::parse_array_field(&fm, "asin").iter().any(|a| a == asin) {
+            return None;
+        }
+        notes::find_item_block(&content, asin)?;
+        Some((file, content))
     }
 
     /// The most recently modified note whose frontmatter lists the ASIN.

@@ -1,14 +1,14 @@
 [package]
 name = "amazon-order-sync"
-version = "3.0.3"
+version = "3.1.0"
 authors = ["Real-Fruit-Snacks"]
-description = "Syncs your Amazon orders into local Markdown notes"
+description = "Save Amazon orders as local Markdown notes"
 license = "MIT"
 repository = "https://github.com/Real-Fruit-Snacks/amazon-order-sync"
 edition = "2021"
 # The browser extension, the dashboard and the fonts stay where they are; the
-# binary embeds server/dashboard.html, server/fonts and server/icons.
-include = ["src/**", "build.rs", "server/dashboard.html", "server/fonts/**", "server/icons/**", "tray/app.ico", "LICENSE", "README.md"]
+# server also embeds the shared brand assets from docs/.
+include = ["src/**", "build.rs", "server/**", "docs/fonts/*-latin.woff2", "docs/fonts/OFL.txt", "docs/icon.svg", "docs/favicon.ico", "docs/apple-touch-icon.png", "docs/icon-192.png", "docs/icon-512.png", "docs/rfs*.css", "docs/rfs-motion.js", "docs/rfs-icons.svg", "docs/assets/parcel.svg", "docs/assets/afterglow-*-static.png", "tray/**", "LICENSE", "README.md"]
 
 # Its own workspace: cargo never looks for one in a folder above.
 [workspace]
@@ -19,7 +19,6 @@ path = "src/main.rs"
 
 [dependencies]
 tiny_http = "0.12"
-serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 fancy-regex = "0.14"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -134,7 +134,12 @@ pub fn start(on_shutdown: Arc<dyn Fn() + Send + Sync>) -> Result<Arc<Running>, S
         on_shutdown,
     });
 
-    store::notify(&format!("Amazon Sync Server running on port {}", cfg.port));
+    let started = format!("Amazon Sync Server running on port {}", cfg.port);
+    if cfg.notifications_enabled {
+        store::notify(&started);
+    } else {
+        log!("{}", started);
+    }
     log!("Dashboard:  http://127.0.0.1:{}/", cfg.port);
     log!("Notes path: {}", cfg.notes_path.display());
     log!("Config:     {}", cfg.config_path.display());

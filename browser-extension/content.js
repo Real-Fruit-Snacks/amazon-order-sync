@@ -112,11 +112,11 @@ function logStatus(message) {
     }).catch(() => {});
 }
 
-logStatus("Amazon Order Sync content script loaded.");
+logStatus("Amazon tab connected.");
 
 // Auto-start if flag is set
 if (sessionStorage.getItem('amazon_sync_auto') === 'true') {
-    logStatus("Auto-sync is enabled. Starting extraction in 2 seconds...");
+    logStatus("Continuing with the next page in two seconds.");
     setTimeout(() => {
         extractAndSyncOrders(true);
     }, 2000);
@@ -600,8 +600,7 @@ if (!AOS_HEADLESS_HASH && !AOS_REVIEW_CHECK_HASH &&
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === "trigger_sync") {
         isSyncStopped = false;
-        logStatus("--- Started Manual Sync ---");
-        logStatus("Starting manual sync on current page...");
+        logStatus("Saving orders from this page…");
         extractAndSyncOrders(false).then(() => {
             sendResponse({success: true});
         }).catch(err => {
@@ -611,8 +610,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     } else if (request.action === "start_auto_sync") {
         isSyncStopped = false;
-        logStatus("--- Started Auto-Sync ---");
-        logStatus("Starting auto-sync...");
+        logStatus("Saving this page and the pages that follow…");
         sessionStorage.setItem('amazon_sync_auto', 'true');
         // v1.8.0 (§21.2 H7): the missing .catch — a rejected pass previously
         // left sendResponse hanging forever (and the error unlogged).

@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
   pull_request:
 permissions:
   contents: read
@@ -43,8 +43,10 @@ jobs:
         run: |
           cargo build --release --locked
           cargo build --locked --examples
-      - name: Extension syntax
+      - name: Extension, dashboard and website syntax
         run: |
+          node --check server/dashboard.js
+          node --check docs/script.js
           node --check browser-extension/background.js
           node --check browser-extension/content.js
           node --check browser-extension/popup.js
@@ -119,7 +121,7 @@ jobs:
           "./shellcheck-v$v/shellcheck" --version
           "./shellcheck-v$v/shellcheck" install.sh
   art:
-    # The README picture and the samples on the project page are generated. make-samples.mjs syncs
+    # The packing slip illustration and the samples on the project page are generated. make-samples.mjs syncs
     # the made-up orders in tools/samples.json through the real server; make-slip.py draws the
     # picture from the notes it wrote. Fail if the committed files no longer match.
     runs-on: ubuntu-latest
@@ -138,7 +140,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ steps.pins.outputs.python }}
-      - name: Regenerate the samples and the README picture
+      - name: Regenerate the samples and the packing slip illustration
         run: |
           cargo build --release --locked
           python -m pip install --quiet -r tools/requirements-art.txt

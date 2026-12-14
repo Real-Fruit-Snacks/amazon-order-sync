@@ -1,12 +1,9 @@
 ﻿<#
 .SYNOPSIS
-  Merge an AmazonOrders archive (from the old machine) into the live notes folder.
-  Run from the project folder: .\import-old-notes.ps1 [-Zip .\AmazonOrders-old.zip]
-
-  - Adds notes and images that do not exist yet; never overwrites an existing note.
-  - Merges .price-history.json (existing entries win).
-  - Skips .headless-sync.json / .gemini-usage.json / .daemon.lock (stale per-machine state).
-  - Stops the server first and tells you to restart it from the tray afterwards.
+  Add missing notes and images from an AmazonOrders archive.
+.DESCRIPTION
+  Quit Amazon Order Sync, then run .\import-old-notes.ps1 -Zip .\AmazonOrders-old.zip.
+  Existing notes and price history win. Machine-specific settings stay local.
 #>
 [CmdletBinding()]
 param(
@@ -14,49 +11,84 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Config = Join-Path $env:APPDATA 'amazon-order-sync\config.json'
-if (-not (Test-Path $Zip)) { throw "Archive not found: $Zip" }
-$cfg = Get-Content $Config -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not (Test-Path -LiteralPath $Zip -PathType Leaf)) { throw "[x] Archive not found at $Zip" }
+$cfg = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
 $port = if ($cfg.port) { [int]$cfg.port } else { 27483 }
-$notes = $cfg.notesPath -replace '^~', $env:USERPROFILE
-Write-Host "Notes folder: $notes"
+$notes = if ($cfg.notesPath) { [string]$cfg.notesPath } else { '~/AmazonOrders' }
+if ($notes -match '^~[\\/]') { $notes = Join-Path $env:USERPROFILE $notes.Substring(2) }
+if (-not [System.IO.Path]::IsPathRooted($notes)) {
+    throw '[x] Set an absolute notesPath in config.json before importing.'
+}
+$notes = [System.IO.Path]::GetFullPath($notes)
+Write-Host "[i] Importing into $notes"
 
-# Stop the server so it does not scan a half-copied tree.
-try { Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/api/shutdown" -TimeoutSec 3 | Out-Null; Start-Sleep -Seconds 2 } catch { }
+# Never stop a running service or copy into a folder it might be writing.
+$health = $null
+try { $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 2 } catch { }
+if ($health.ok) {
+    throw '[!] Quit Amazon Order Sync from the tray before importing. No notes have changed.'
+}
 
-$tmp = Join-Path $env:TEMP ("aos-import-" + [guid]::NewGuid().ToString('N'))
-Expand-Archive -Path $Zip -DestinationPath $tmp -Force
-$src = Get-ChildItem -Path $tmp -Directory -Recurse | Where-Object { Test-Path (Join-Path $_.FullName 'Orders') } | Select-Object -First 1
-if (-not $src) { throw "No AmazonOrders\Orders folder inside the archive." }
-$srcOrders = Join-Path $src.FullName 'Orders'
-$dstOrders = Join-Path $notes 'Orders'
-New-Item -ItemType Directory -Force -Path $dstOrders | Out-Null
+$tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+$tmp = Join-Path $tempRoot ('aos-import-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
+try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = (Resolve-Path -LiteralPath $Zip).ProviderPath
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $tmp)
+    $folders = @(Get-ChildItem -LiteralPath $tmp -Directory -Recurse |
+        Where-Object { $_.Name -eq 'Orders' })
+    if ($folders.Count -ne 1) {
+        throw '[x] Choose an archive that contains one Orders folder. No notes have changed.'
+    }
+    $source = $folders[0].FullName
+    $dest = Join-Path $notes 'Orders'
+    $srcPh = Join-Path $folders[0].Parent.FullName '.price-history.json'
+    $dstPh = Join-Path $notes '.price-history.json'
+    $merged = 0
+    if (Test-Path -LiteralPath $srcPh -PathType Leaf) {
+        $old = Get-Content -LiteralPath $srcPh -Raw -Encoding UTF8 | ConvertFrom-Json
+        $live = if (Test-Path -LiteralPath $dstPh) {
+            Get-Content -LiteralPath $dstPh -Raw -Encoding UTF8 | ConvertFrom-Json
+        } else { [pscustomobject]@{} }
+        foreach ($property in $old.PSObject.Properties) {
+            if (-not $live.PSObject.Properties[$property.Name]) {
+                $live | Add-Member -NotePropertyName $property.Name -NotePropertyValue $property.Value
+                $merged++
+            }
+        }
+    }
 
-$added = 0; $skipped = 0
-Get-ChildItem -Path $srcOrders -Recurse -File | ForEach-Object {
-    $rel = $_.FullName.Substring($srcOrders.Length).TrimStart('\')
-    $dst = Join-Path $dstOrders $rel
-    if (Test-Path $dst) { $skipped++ }
-    else {
-        New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-        Copy-Item $_.FullName $dst
+    $added = 0
+    $skipped = 0
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    foreach ($file in (Get-ChildItem -LiteralPath $source -Recurse -File)) {
+        $relative = $file.FullName.Substring($source.Length).TrimStart('\')
+        $target = Join-Path $dest $relative
+        if (Test-Path -LiteralPath $target) { $skipped++ ; continue }
+        $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($target))
+        [System.IO.File]::Copy($file.FullName, $target, $false)
         $added++
     }
-}
-
-# Merge price history: keep whatever the live file already has.
-$srcPh = Join-Path $src.FullName '.price-history.json'
-$dstPh = Join-Path $notes '.price-history.json'
-$merged = 0
-if (Test-Path $srcPh) {
-    $old = Get-Content $srcPh -Raw -Encoding UTF8 | ConvertFrom-Json
-    $live = if (Test-Path $dstPh) { Get-Content $dstPh -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
-    foreach ($p in $old.PSObject.Properties) {
-        if (-not $live.PSObject.Properties[$p.Name]) { $live | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value; $merged++ }
+    if ($merged) {
+        $staged = $dstPh + '.' + [guid]::NewGuid().ToString('N')
+        try {
+            [System.IO.File]::WriteAllText($staged, ($live | ConvertTo-Json -Depth 64), (New-Object System.Text.UTF8Encoding $false))
+            if (Test-Path -LiteralPath $dstPh) {
+                $backup = $staged + '.old'
+                [System.IO.File]::Replace($staged, $dstPh, $backup)
+                Remove-Item -LiteralPath $backup -Force
+            } else { [System.IO.File]::Move($staged, $dstPh) }
+        } finally {
+            if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
+        }
     }
-    [System.IO.File]::WriteAllText($dstPh, ($live | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "[ok] Added $added files, kept $skipped existing files and merged $merged price history entries."
+    Write-Host '[i] Start Amazon Order Sync to view the imported notes.'
+} finally {
+    $resolved = (Resolve-Path -LiteralPath $tmp).ProviderPath
+    if ($resolved -eq $tmp -and [System.IO.Path]::GetDirectoryName($resolved) -eq $tempRoot.TrimEnd('\') -and
+        [System.IO.Path]::GetFileName($resolved) -match '^aos-import-[0-9a-f]{32}$') {
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
 }
-Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-
-Write-Host ""
-Write-Host "Imported: $added files added, $skipped already present, $merged price-history entries merged." -ForegroundColor Green
-Write-Host "Now right-click the tray icon -> Restart server."

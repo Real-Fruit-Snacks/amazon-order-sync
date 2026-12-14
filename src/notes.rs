@@ -444,7 +444,8 @@ fn nullish(v: &Option<Value>) -> bool {
     matches!(v, None | Some(Value::Null))
 }
 
-pub fn build_note(payload: &Value, extras: &[ItemExtra]) -> String {
+/// `depth` counts the directories between this file and the Orders root.
+pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize) -> String {
     let empty = Vec::new();
     let items = match prop(payload, "items") {
         Some(Value::Array(a)) => a,
@@ -482,11 +483,17 @@ pub fn build_note(payload: &Value, extras: &[ItemExtra]) -> String {
         }
         tones.push(yaml_escape(&extra.tone));
         let image = if !nullish(&extra.image) { extra.image.clone() } else { image_path_from_url(prop(item, "image"), prop(item, "asin")) };
+        // Dashboard image paths are relative to Orders. A Markdown reader
+        // resolves them relative to the note, which may be in a month folder.
+        let mut href = to_str(image.as_ref());
+        if href.strip_prefix("assets/").is_some_and(|name| !name.is_empty() && !name.contains(['/', '\\'])) {
+            href.insert_str(0, &"../".repeat(depth));
+        }
         let review = extra.review.clone().unwrap_or_else(|| PLACEHOLDER.to_string());
         items_content.push_str(&format!(
             "\n### {}\n\n![image]({})\n\n#### Features\n{}\n\n{}\n{}(https://www.amazon.com/review/create-review?asin={})\n\n{}\n- [{}] Posted to Amazon?\n\n---\n",
             to_str(prop(item, "name")),
-            to_str(image.as_ref()),
+            href,
             to_str(prop(item, "features")),
             REVIEW_HEADER,
             REVIEW_LINK,

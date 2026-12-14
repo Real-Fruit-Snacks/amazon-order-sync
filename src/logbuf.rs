@@ -40,7 +40,18 @@ pub fn push_log_line(text: String) {
 }
 
 fn emit(text: String, err: bool) {
+    // Keep the log API stable for scripts and present status in the terminal
+    // and tray log. Plain ASCII also works with NO_COLOR and redirected output.
     push_log_line(text.clone());
+    let text = if let Some(port) = text.strip_prefix("Amazon Sync Server running on port ") {
+        format!("[ok] Amazon Order Sync is ready on port {}", port)
+    } else if err {
+        format!("[x] {}", text)
+    } else if text.starts_with('[') {
+        text
+    } else {
+        format!("[i] {}", text)
+    };
     if let Some(f) = SINK.lock().unwrap().as_ref() {
         f(&text);
         return;

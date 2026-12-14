@@ -308,7 +308,14 @@ async function snapshot(ctx) {
                 out[rel] = j === undefined ? maskString(buf.toString('utf8'), ctx)
                     : { text: maskString(buf.toString('utf8'), ctx).replace(/: \d+(\.\d+)?/g, ': <N>'), value: mask(j, ctx) };
             } else if (rel.endsWith('.md')) {
-                out[rel] = maskString(buf.toString('utf8'), ctx);
+                let text = buf.toString('utf8');
+                // 3.1 fixes the legacy writer's cached-image URLs. Compute the
+                // expected path from the Node fixture, compare Rust verbatim.
+                if (ctx.kind === 'node' && rel.startsWith('Orders/')) {
+                    const dir = path.posix.relative(path.posix.dirname(rel), 'Orders/assets');
+                    text = text.replace(/^!\[image\]\(assets\/([A-Za-z0-9_-]+\.[a-zA-Z0-9]+)\)$/gm, `![image](${dir}/$1)`);
+                }
+                out[rel] = maskString(text, ctx);
             } else {
                 out[rel] = `<${buf.length} bytes sha256 ${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)}>`;
             }

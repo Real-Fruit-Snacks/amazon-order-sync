@@ -1,120 +1,140 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-theme="dark">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#050507">
-<title>amazon-order-sync — Syncs your Amazon orders into local Markdown notes</title>
-<meta name="description" content="Syncs your Amazon orders into local Markdown notes. One note per order with product images, plus a local spending dashboard. Windows and Linux.">
-<link rel="canonical" href="https://real-fruit-snacks.github.io/amazon-order-sync/">
-<meta property="og:title" content="amazon-order-sync — Syncs your Amazon orders into local Markdown notes">
-<meta property="og:description" content="Syncs your Amazon orders into local Markdown notes">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://real-fruit-snacks.github.io/amazon-order-sync/">
-<meta property="og:image" content="https://real-fruit-snacks.github.io/amazon-order-sync/assets/social-dark.png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="amazon-order-sync Cyclorama Dawn cover showing local Amazon order history synced into Markdown notes.">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="favicon.ico" sizes="32x32">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="manifest" href="manifest.webmanifest">
-<script>
-  // Matte Dark LX 263 is the explicit default; Light LX 512 is opt-in and shared via rfs-theme.
-  // js-run hides the first note until script.js prints it (a CSS failsafe shows it after 6 s).
-  (function (d) {
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#050507">
+  <title>amazon-order-sync — Save Amazon orders as local Markdown notes</title>
+  <meta name="description" content="Keep one file per Amazon order on Windows or Linux. Search purchases, track spending and export your order history from a local dashboard.">
+  <link rel="canonical" href="https://real-fruit-snacks.github.io/amazon-order-sync/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Amazon Order Sync — Save Amazon orders as local Markdown notes">
+  <meta property="og:description" content="Keep one file per Amazon order on Windows or Linux. Search purchases, track spending and export your order history from a local dashboard.">
+  <meta property="og:url" content="https://real-fruit-snacks.github.io/amazon-order-sync/">
+  <meta property="og:image" content="https://real-fruit-snacks.github.io/amazon-order-sync/assets/social-dark.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Amazon Order Sync. A receipt rises from an open parcel beside an alpine lake at sunset.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://real-fruit-snacks.github.io/amazon-order-sync/assets/social-dark.png">
+  <meta name="twitter:image:alt" content="Amazon Order Sync. A receipt rises from an open parcel beside an alpine lake at sunset.">
+  <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <script>
     try {
-      var t = localStorage.getItem('rfs-theme') || localStorage.getItem('color-scheme');
-      if (t === 'light' || t === 'dayshift') {
-        d.setAttribute('data-theme', 'light');
-        var cs = document.querySelector('meta[name="color-scheme"]');
-        var tc = document.querySelector('meta[name="theme-color"]');
-        if (cs) cs.content = 'light';
-        if (tc) tc.content = '#F5F7F9';
+      if ((localStorage.getItem('rfs-theme') || localStorage.getItem('color-scheme')) === 'light') {
+        document.documentElement.dataset.theme = 'light';
+        document.querySelector('[name=color-scheme]').content = 'light';
+        document.querySelector('[name=theme-color]').content = '#F5F7F9';
       }
-    } catch (e) {}
-    if (window.matchMedia && matchMedia('(prefers-reduced-motion: no-preference)').matches) d.classList.add('js-run');
-  })(document.documentElement);
-</script>
-<link rel="preload" href="fonts/big-shoulders-stencil-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/albert-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/azeret-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="rfs.css">
-<link rel="stylesheet" href="rfs-components.css">
-<link rel="stylesheet" href="styles.css">
-<!-- rfs:jsonld -->
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "amazon-order-sync",
-  "description": "Syncs your Amazon orders into local Markdown notes",
-  "url": "https://real-fruit-snacks.github.io/amazon-order-sync/",
-  "sameAs": "https://github.com/Real-Fruit-Snacks/amazon-order-sync",
-  "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows, Linux",
-  "license": "https://opensource.org/licenses/MIT",
-  "isAccessibleForFree": true,
-  "offers": {
-    "@type": "Offer",
-    "price": "0",
-    "priceCurrency": "USD"
-  },
-  "author": {
-    "@type": "Person",
-    "name": "Real-Fruit-Snacks",
-    "url": "https://github.com/Real-Fruit-Snacks"
-  }
-}
-</script>
-<!-- /rfs:jsonld -->
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="rfs-fonts.css">
+  <link rel="stylesheet" href="rfs.css?v=3.1.2">
+  <link rel="stylesheet" href="rfs-components.css?v=3.1.2">
+  <link rel="stylesheet" href="styles.css?v=3.1.0">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Amazon Order Sync",
+      "description": "Save Amazon orders as local Markdown notes",
+      "url": "https://real-fruit-snacks.github.io/amazon-order-sync/",
+      "image": "https://real-fruit-snacks.github.io/amazon-order-sync/assets/social-dark.png",
+      "license": "https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/LICENSE",
+      "author": {
+        "@type": "Organization",
+        "name": "Real-Fruit-Snacks",
+        "url": "https://github.com/Real-Fruit-Snacks"
+      },
+      "operatingSystem": "Windows x64, Linux x64",
+      "applicationCategory": "UtilitiesApplication",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "softwareVersion": "3.1.0"
+    }
+  </script>
+  <script defer src="rfs-motion.js?v=3.1.2"></script>
+  <script defer src="script.js?v=3.1.0"></script>
 </head>
 <body class="rfs-shell">
-<a class="rfs-skip" href="#install">Skip to the install commands</a>
+  <a href="#top" class="skip">Skip to content</a>
+  <header class="rfs-shell-header site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top"><img src="icon.svg" alt="" width="38" height="38">Amazon Order Sync</a>
+      <nav aria-label="Main">
+        <a href="#bench" class="medium">Sample</a>
+        <a href="#screens" class="wide">Dashboard</a>
+        <a href="#install">Setup</a>
+        <a href="#privacy" class="wide">Privacy</a>
+        <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync" class="wide">GitHub <svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-arrow-up-right"></use></svg></a>
+      </nav>
+      <button id="theme" class="icon-button" type="button" aria-label="Use light theme" title="Use light theme"><svg class="rfs-icon only-dark" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-sun"></use></svg><svg class="rfs-icon only-light" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-moon"></use></svg></button>
+    </div>
+  </header>
+  <div class="rfs-scroll-region" id="page-scroll" tabindex="-1">
+    <main id="top" tabindex="-1">
+      <section class="hero" aria-labelledby="h1">
+        <div class="sky" aria-hidden="true">
+          <img src="assets/afterglow-dark-static.png" class="only-dark" width="1600" height="800" fetchpriority="high" alt="">
+          <img src="assets/afterglow-light-static.png" class="only-light" width="1600" height="800" alt="">
+          <img src="assets/parcel.svg" class="parcel" width="528" height="448" alt="">
+        </div>
+        <div class="wrap hero-inner">
+          <div class="intro">
+            <p class="eyebrow">Real-Fruit-Snacks</p>
+            <h1 id="h1"><span class="visually-hidden">Amazon</span><svg class="wordmark" viewBox="0 0 349.15 83.71" aria-hidden="true" focusable="false"><path d="M1 81.85 11.68 1.85H36.13L37.6 14.14H22.06L21.4 34.17L19.19 51.98H26.31L23.01 64.26H17.94L15.3 81.85ZM32.28 81.85 26.57 34.15 26.06 19.08H37.98L46.57 81.85Z M84.27 81.8 78.69 58.29 74.27 14.13H58.06V1.85H83.58L89.71 32.59L91.35 69.53H95.58L97.07 32.61L103.29 1.85H128.73V14.13H112.53L108.21 58.22L102.15 81.8ZM58.06 81.85V18.64H70.21L72.38 57.64V81.85ZM114.41 81.85V57.59L116.63 18.64H128.73V81.85Z M140.24 81.85 150.91 1.85H175.36L176.83 14.14H161.3L160.64 34.17L158.43 51.98H165.55L162.25 64.26H157.18L154.53 81.85ZM171.52 81.85 165.81 34.15 165.3 19.08H177.22L185.8 81.85Z M193.73 81.85V69.57H230.6V81.85ZM194.92 14.14V1.85H232.14V14.14ZM195.9 65.21 215.41 18.49H229.97L209.84 65.21Z M260.58 82.71Q251.13 82.17 246.97 77.68Q242.81 73.19 242.58 63.6Q242.48 57.71 242.43 52.36Q242.38 47 242.38 41.78Q242.38 36.56 242.43 31.2Q242.48 25.84 242.58 20.03Q242.81 10.49 246.97 6.02Q251.13 1.54 260.58 1V12.7Q258.58 13.27 257.63 14.83Q256.68 16.38 256.63 19.17Q256.39 24.93 256.27 30.58Q256.15 36.22 256.15 41.79Q256.15 47.36 256.27 52.98Q256.39 58.6 256.63 64.46Q256.68 67.25 257.63 68.84Q258.58 70.44 260.58 71.01ZM266.84 82.7V71.05Q268.89 70.48 269.78 68.88Q270.68 67.29 270.73 64.46Q271.02 58.62 271.14 52.99Q271.26 47.36 271.26 41.81Q271.26 36.26 271.11 30.61Q270.97 24.95 270.73 19.17Q270.68 16.38 269.76 14.81Q268.84 13.23 266.84 12.66V1.01Q275.97 1.64 280.08 6.11Q284.19 10.59 284.52 20.03Q284.75 25.89 284.85 31.25Q284.95 36.6 284.95 41.85Q284.95 47.09 284.85 52.42Q284.75 57.75 284.52 63.6Q284.19 73.09 280.08 77.58Q275.97 82.07 266.84 82.7Z M323.84 81.85 318.06 55.28 313.63 14.04H298.7V1.85H321.98L327.67 27.48L333.3 69.57H348.15V81.85ZM298.7 81.85V18.94H309.49L311.4 51.5L312.57 81.85ZM337.21 64.67 335.17 34.78 334.13 1.85H348.15V64.67Z" fill="currentColor"/></svg> <span class="visually-hidden">Order Sync</span><svg class="wordmark" viewBox="0 0 507.32 83.72" aria-hidden="true" focusable="false"><path d="M19.21 82.71Q9.75 82.17 5.59 77.68Q1.43 73.19 1.2 63.6Q1.1 57.71 1.05 52.36Q1 47 1 41.78Q1 36.56 1.05 31.2Q1.1 25.84 1.2 20.03Q1.43 10.49 5.59 6.02Q9.75 1.54 19.21 1V12.7Q17.2 13.27 16.26 14.83Q15.31 16.38 15.26 19.17Q15.01 24.93 14.9 30.58Q14.78 36.22 14.78 41.79Q14.78 47.36 14.9 52.98Q15.01 58.6 15.26 64.46Q15.31 67.25 16.26 68.84Q17.2 70.44 19.21 71.01ZM25.46 82.7V71.05Q27.51 70.48 28.41 68.88Q29.3 67.29 29.35 64.46Q29.64 58.62 29.76 52.99Q29.88 47.36 29.88 41.81Q29.88 36.26 29.74 30.61Q29.59 24.95 29.35 19.17Q29.3 16.38 28.38 14.81Q27.46 13.23 25.46 12.66V1.01Q34.59 1.64 38.71 6.11Q42.82 10.59 43.14 20.03Q43.38 25.89 43.47 31.25Q43.57 36.6 43.57 41.85Q43.57 47.09 43.47 52.42Q43.38 57.75 43.14 63.6Q42.82 73.09 38.71 77.58Q34.59 82.07 25.46 82.7Z M85.46 81.85 77.98 54.31H77.51V42.03H77.88Q81.05 42.03 82.66 40.61Q84.27 39.19 84.4 36.53Q84.55 33.77 84.61 30.93Q84.66 28.08 84.61 25.24Q84.57 22.4 84.4 19.64Q84.25 16.93 82.65 15.53Q81.05 14.14 77.9 14.14H77.43V1.85H77.9Q88.53 1.85 93.26 6.15Q97.99 10.45 98.32 20.37Q98.44 23.45 98.47 25.82Q98.49 28.19 98.47 30.52Q98.44 32.84 98.32 35.81Q97.89 47.78 90.74 51.73L99.94 81.85ZM57.33 81.85V1.85H71.25V81.85Z M112.33 81.85V1.85H126.25V81.85ZM132.52 81.85V69.57H133.03Q136.24 69.57 137.87 68.15Q139.5 66.72 139.59 63.97Q139.65 58.28 139.75 52.77Q139.85 47.27 139.85 41.81Q139.85 36.35 139.75 30.82Q139.65 25.29 139.55 19.64Q139.5 16.94 137.86 15.54Q136.22 14.14 132.95 14.14H132.52V1.85H132.95Q143.7 1.85 148.49 6.38Q153.28 10.9 153.47 21.27Q153.62 28.61 153.67 35.21Q153.72 41.81 153.67 48.41Q153.62 55.01 153.47 62.35Q153.28 72.77 148.5 77.31Q143.72 81.85 133.03 81.85Z M167.47 81.85V1.85H181.39V81.85ZM187.75 81.85V69.57H202.38V81.85ZM187.75 47.36V35.08H201.38V47.36ZM187.75 14.14V1.85H202.38V14.14Z M242.88 81.85 235.4 54.31H234.93V42.03H235.31Q238.48 42.03 240.08 40.61Q241.69 39.19 241.82 36.53Q241.97 33.77 242.03 30.93Q242.08 28.08 242.03 25.24Q241.99 22.4 241.82 19.64Q241.67 16.93 240.08 15.53Q238.48 14.14 235.32 14.14H234.85V1.85H235.32Q245.95 1.85 250.68 6.15Q255.42 10.45 255.75 20.37Q255.86 23.45 255.89 25.82Q255.92 28.19 255.89 30.52Q255.86 32.84 255.75 35.81Q255.32 47.78 248.16 51.73L257.37 81.85ZM214.75 81.85V1.85H228.67V81.85Z M312.33 82.71Q303.32 82.08 299.2 77.63Q295.08 73.17 294.7 63.66Q294.65 61.87 294.65 59.86Q294.65 57.85 294.74 55.84Q294.83 53.82 295.07 52.02H308.18Q307.98 55.78 307.94 59.42Q307.89 63.05 308.18 66.19Q308.33 68.09 309.37 69.29Q310.41 70.49 312.33 71.01ZM318.64 82.71V70.97Q320.32 70.44 321.29 69.24Q322.25 68.04 322.46 66.19Q322.66 64.41 322.72 62.61Q322.79 60.81 322.71 59.01Q322.64 57.21 322.46 55.44Q322.27 53.05 320.74 51.26Q319.2 49.46 316.65 48.91L308.05 46.93Q302.96 45.75 300.02 43.3Q297.08 40.84 295.79 37.13Q294.49 33.41 294.34 28.41Q294.29 26.06 294.3 24.06Q294.31 22.06 294.36 19.94Q294.72 10.48 298.93 6.03Q303.13 1.58 312.33 1V12.7Q310.45 13.22 309.48 14.39Q308.51 15.57 308.28 17.43Q308 20.17 308 22.92Q308 25.66 308.28 28.41Q308.51 30.76 309.65 32.49Q310.79 34.22 313.37 34.79L320.99 36.41Q326.45 37.59 329.8 40.12Q333.16 42.64 334.74 46.49Q336.32 50.33 336.51 55.44Q336.57 56.74 336.57 58.15Q336.57 59.56 336.52 60.96Q336.48 62.37 336.42 63.66Q336.04 73.12 331.88 77.63Q327.72 82.13 318.64 82.71ZM322.52 31.51Q322.67 27.9 322.71 24.4Q322.76 20.9 322.61 17.43Q322.55 15.54 321.54 14.34Q320.53 13.13 318.64 12.65V1Q327.57 1.63 331.66 6.08Q335.75 10.53 336.12 19.96Q336.22 22.26 336.15 25.45Q336.08 28.64 335.94 31.51Z M359.89 81.85V56.43H358.26L345.31 1.85H359.53L363.71 21.73L365.49 45.14H378.13L375.35 56.43H373.8V81.85ZM370.28 40.72 371.65 21.73 375.82 1.85H390.09L379.83 40.72Z M425.7 81.85 419.92 55.28 415.49 14.04H400.56V1.85H423.83L429.53 27.48L435.15 69.57H450V81.85ZM400.56 81.85V18.94H411.34L413.26 51.5L414.43 81.85ZM439.07 64.67 437.02 34.78 435.98 1.85H450V64.67Z M481.88 82.72Q472.51 82.15 468.37 77.67Q464.23 73.19 464 63.67Q463.9 57.89 463.85 52.5Q463.8 47.11 463.8 41.84Q463.8 36.57 463.85 31.13Q463.9 25.7 464 19.88Q464.14 10.8 468.41 6.21Q472.69 1.62 481.88 1.01V12.7Q479.85 13.27 478.89 14.78Q477.93 16.29 477.88 19.15Q477.73 24.96 477.65 30.63Q477.57 36.29 477.57 41.86Q477.57 47.43 477.65 53.05Q477.73 58.67 477.88 64.48Q477.93 67.29 478.89 68.88Q479.85 70.46 481.88 71.03ZM488.2 82.72V71.06Q490.26 70.45 491.2 68.91Q492.14 67.37 492.25 64.48Q492.35 62.36 492.37 60.44Q492.39 58.53 492.36 56.49Q492.33 54.46 492.23 52.03H506.2Q506.32 54.78 506.32 57.93Q506.33 61.08 506.22 63.67Q505.96 73.22 501.76 77.68Q497.56 82.13 488.2 82.72ZM491.75 31.53Q491.81 29.55 491.86 27.42Q491.9 25.29 491.9 23.18Q491.9 21.08 491.85 19.15Q491.79 16.4 490.92 14.89Q490.06 13.37 488.2 12.75V1.02Q497.05 1.69 501.31 6.35Q505.56 11.01 505.82 19.96Q505.88 21.75 505.88 23.75Q505.89 25.74 505.84 27.74Q505.79 29.73 505.72 31.53Z" fill="currentColor"/></svg></h1>
+            <p class="lead">Save each Amazon order as a Markdown note. Find a past purchase or check your monthly spending right on your computer.</p>
+            <div class="actions">
+              <a class="rfs-btn rfs-btn-beacon" id="primary" href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-download"></use></svg> <span>Download for Windows</span></a>
+              <a class="rfs-btn rfs-btn-outline" href="#bench">See a note <svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-arrow-right"></use></svg></a>
+            </div>
+            <p class="release">v3.1.0 &nbsp;·&nbsp; Free and open source &nbsp;·&nbsp; <a href="#install">All downloads</a></p>
+          </div>
+        </div>
+      </section>
 
-<header class="rfs-shell-header top">
-  <div class="wrap">
-    <a class="name" href="./" aria-label="amazon-order-sync, top of the page"><img src="icon.svg" width="28" height="28" alt=""><span>AMAZON-ORDER-SYNC</span></a>
-    <nav aria-label="Page">
-      <a href="#install">Install</a>
-      <a href="#notes">The notes</a>
-      <a href="#whats-in-it">What’s in it</a>
-      <a href="#screens">Dashboard</a>
-      <a href="#privacy">Privacy</a>
-      <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/guide.md">Guide</a>
-      <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync">GitHub</a>
-    </nav>
-    <button class="theme-btn" type="button" id="theme" aria-label="Switch to Light mode" aria-pressed="false">
-      <span class="theme-swatch" aria-hidden="true"></span>
-      <span class="theme-label">LX 263 DARK</span>
-    </button>
-  </div>
-</header>
-
-<div class="rfs-scroll-region" id="page-scroll">
-<main>
-<section class="hero" aria-labelledby="h1">
-  <div class="wrap hero-grid">
-    <h1 id="h1">SYNCS YOUR AMAZON ORDERS INTO LOCAL MARKDOWN&nbsp;NOTES</h1>
-    <p class="sub">Amazon’s order history is a slow, paged website. This keeps a copy of it on your computer: one Markdown file per order, filed by month, with the product images saved next to&nbsp;them.</p>
-
-    <figure class="bench" id="bench" aria-labelledby="bench-cap">
-<!-- samples:begin -->
+      <section class="wrap benefits" aria-label="Highlights">
+        <h2 class="visually-hidden">Highlights</h2>
+        <article><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-calendar"></use></svg><h3>Filed by month</h3><p>Open your order notes in any Markdown editor.</p></article>
+        <article><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-search"></use></svg><h3>Search your archive</h3><p>Look up an item, a brand or an order number.</p></article>
+        <article><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-download"></use></svg><h3>Take your data with you</h3><p>Export your order history as CSV or JSON.</p></article>
+      </section>
+      <section class="section wrap" id="bench" aria-labelledby="sample-title">
+        <p class="eyebrow">Interactive sample</p>
+        <h2 id="sample-title">From order to Markdown</h2>
+        <p class="explain">Choose a sample order, then select a field on its packing slip to see the matching lines in the file. The app wrote these notes from three fictional orders.</p>
+        <div class="studio">
+          <div class="studio-head">
+            <div class="switches" role="group" aria-label="Sample order">
+              <button type="button" aria-pressed="true" data-order="0">Lamp and cable</button>
+              <button type="button" aria-pressed="false" data-order="1">Skillet</button>
+              <button type="button" aria-pressed="false" data-order="2">Notebook</button>
+            </div>
+            <button class="rfs-btn rfs-btn-outline" type="button" id="replay"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-play"></use></svg> <span>Trace fields</span></button>
+          </div>
+          <!-- samples:begin -->
 <div class="order" data-i="0">
-<p class="route" data-f="route" aria-label="Filed in Orders/2026/10-October"><span>Orders</span><i>/</i><span>2026</span><i>/</i><b>10-October</b></p>
 <article class="slip" aria-label="Order 112-4418203-6650917, as the extension reads it from your order history">
-<i class="scan" aria-hidden="true"></i>
-<div class="sf s-id" data-f="order_id"><span class="k">Order #</span><span class="v">112-4418203-6650917</span><svg class="bars" viewBox="0 0 272 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1v1h-1zM3 0h1v1h-1zM5 0h2v1h-2zM8 0h2v1h-2zM11 0h1v1h-1zM13 0h2v1h-2zM16 0h1v1h-1zM19 0h1v1h-1zM21 0h1v1h-1zM23 0h2v1h-2zM26 0h2v1h-2zM29 0h1v1h-1zM32 0h1v1h-1zM34 0h1v1h-1zM36 0h2v1h-2zM39 0h1v1h-1zM41 0h2v1h-2zM45 0h1v1h-1zM47 0h1v1h-1zM49 0h2v1h-2zM52 0h1v1h-1zM55 0h1v1h-1zM57 0h1v1h-1zM59 0h2v1h-2zM62 0h2v1h-2zM65 0h1v1h-1zM67 0h1v1h-1zM70 0h2v1h-2zM73 0h1v1h-1zM75 0h2v1h-2zM78 0h1v1h-1zM80 0h1v1h-1zM83 0h2v1h-2zM86 0h1v1h-1zM88 0h2v1h-2zM91 0h2v1h-2zM94 0h1v1h-1zM97 0h1v1h-1zM99 0h1v1h-1zM101 0h2v1h-2zM104 0h2v1h-2zM107 0h1v1h-1zM110 0h1v1h-1zM112 0h2v1h-2zM115 0h1v1h-1zM117 0h1v1h-1zM119 0h2v1h-2zM123 0h1v1h-1zM125 0h1v1h-1zM127 0h2v1h-2zM130 0h1v1h-1zM132 0h1v1h-1zM135 0h2v1h-2zM138 0h2v1h-2zM141 0h1v1h-1zM143 0h2v1h-2zM146 0h2v1h-2zM150 0h1v1h-1zM152 0h1v1h-1zM154 0h1v1h-1zM156 0h1v1h-1zM159 0h1v1h-1zM161 0h1v1h-1zM163 0h2v1h-2zM166 0h2v1h-2zM169 0h1v1h-1zM171 0h2v1h-2zM175 0h2v1h-2zM178 0h1v1h-1zM180 0h1v1h-1zM182 0h1v1h-1zM184 0h2v1h-2zM188 0h2v1h-2zM191 0h1v1h-1zM193 0h1v1h-1zM195 0h2v1h-2zM198 0h1v1h-1zM201 0h2v1h-2zM204 0h1v1h-1zM206 0h1v1h-1zM208 0h1v1h-1zM210 0h1v1h-1zM213 0h2v1h-2zM216 0h2v1h-2zM219 0h1v1h-1zM221 0h1v1h-1zM223 0h2v1h-2zM227 0h1v1h-1zM229 0h2v1h-2zM232 0h1v1h-1zM234 0h2v1h-2zM237 0h1v1h-1zM240 0h1v1h-1zM242 0h1v1h-1zM244 0h2v1h-2zM247 0h1v1h-1zM249 0h1v1h-1zM252 0h1v1h-1zM254 0h2v1h-2zM257 0h2v1h-2zM260 0h1v1h-1zM263 0h1v1h-1zM265 0h2v1h-2zM268 0h2v1h-2zM271 0h1v1h-1z"/></svg></div>
-<div class="s-row"><div class="sf" data-f="date"><span class="k">Order placed</span><span class="v">October 13, 2026</span></div><div class="sf" data-f="total"><span class="k">Total</span><span class="v">$58.47</span></div></div>
-<div class="sf s-status" data-f="status"><span class="k">Status</span><span class="v">Delivered October 15</span></div>
-<div class="sf" data-f="ship_to"><span class="k">Ship to</span><span class="v">Robin Park</span></div>
-<div class="sf s-items" data-f="items"><span class="k">2 items</span><ol><li><span class="nm">Clamp-On LED Desk Lamp, Dimmable</span><span class="meta">Lumenwell · $41.99 · B0DLMP4207</span><span class="rv">No review yet</span></li><li><span class="nm">Braided USB-C Cable, 6 ft, 2-Pack</span><span class="meta">Corda · $16.48 · B0DCBL6062</span><span class="rv on">Review posted, 4 of 5</span></li></ol></div>
+<h3 class="paper">Packing slip</h3>
+<button type="button" class="sf s-id" aria-pressed="false" data-f="order_id"><span class="k">Order #</span><span class="v">112-4418203-6650917</span><svg class="bars" viewBox="0 0 272 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1v1h-1zM3 0h1v1h-1zM5 0h2v1h-2zM8 0h2v1h-2zM11 0h1v1h-1zM13 0h2v1h-2zM16 0h1v1h-1zM19 0h1v1h-1zM21 0h1v1h-1zM23 0h2v1h-2zM26 0h2v1h-2zM29 0h1v1h-1zM32 0h1v1h-1zM34 0h1v1h-1zM36 0h2v1h-2zM39 0h1v1h-1zM41 0h2v1h-2zM45 0h1v1h-1zM47 0h1v1h-1zM49 0h2v1h-2zM52 0h1v1h-1zM55 0h1v1h-1zM57 0h1v1h-1zM59 0h2v1h-2zM62 0h2v1h-2zM65 0h1v1h-1zM67 0h1v1h-1zM70 0h2v1h-2zM73 0h1v1h-1zM75 0h2v1h-2zM78 0h1v1h-1zM80 0h1v1h-1zM83 0h2v1h-2zM86 0h1v1h-1zM88 0h2v1h-2zM91 0h2v1h-2zM94 0h1v1h-1zM97 0h1v1h-1zM99 0h1v1h-1zM101 0h2v1h-2zM104 0h2v1h-2zM107 0h1v1h-1zM110 0h1v1h-1zM112 0h2v1h-2zM115 0h1v1h-1zM117 0h1v1h-1zM119 0h2v1h-2zM123 0h1v1h-1zM125 0h1v1h-1zM127 0h2v1h-2zM130 0h1v1h-1zM132 0h1v1h-1zM135 0h2v1h-2zM138 0h2v1h-2zM141 0h1v1h-1zM143 0h2v1h-2zM146 0h2v1h-2zM150 0h1v1h-1zM152 0h1v1h-1zM154 0h1v1h-1zM156 0h1v1h-1zM159 0h1v1h-1zM161 0h1v1h-1zM163 0h2v1h-2zM166 0h2v1h-2zM169 0h1v1h-1zM171 0h2v1h-2zM175 0h2v1h-2zM178 0h1v1h-1zM180 0h1v1h-1zM182 0h1v1h-1zM184 0h2v1h-2zM188 0h2v1h-2zM191 0h1v1h-1zM193 0h1v1h-1zM195 0h2v1h-2zM198 0h1v1h-1zM201 0h2v1h-2zM204 0h1v1h-1zM206 0h1v1h-1zM208 0h1v1h-1zM210 0h1v1h-1zM213 0h2v1h-2zM216 0h2v1h-2zM219 0h1v1h-1zM221 0h1v1h-1zM223 0h2v1h-2zM227 0h1v1h-1zM229 0h2v1h-2zM232 0h1v1h-1zM234 0h2v1h-2zM237 0h1v1h-1zM240 0h1v1h-1zM242 0h1v1h-1zM244 0h2v1h-2zM247 0h1v1h-1zM249 0h1v1h-1zM252 0h1v1h-1zM254 0h2v1h-2zM257 0h2v1h-2zM260 0h1v1h-1zM263 0h1v1h-1zM265 0h2v1h-2zM268 0h2v1h-2zM271 0h1v1h-1z"/></svg></button>
+<div class="s-row"><button type="button" class="sf" aria-pressed="false" data-f="date"><span class="k">Order placed</span><span class="v">October 13, 2026</span></button><button type="button" class="sf" aria-pressed="false" data-f="total"><span class="k">Total</span><span class="v">$58.47</span></button></div>
+<button type="button" class="sf s-status" aria-pressed="false" data-f="status"><span class="k">Status</span><span class="v">Delivered October 15</span></button>
+<button type="button" class="sf" aria-pressed="false" data-f="ship_to"><span class="k">Ship to</span><span class="v">Robin Park</span></button>
+<button type="button" class="sf s-items" aria-pressed="false" data-f="items"><span class="k">2 items</span><span class="item-list"><span class="item"><span class="nm">Clamp-On LED Desk Lamp, Dimmable</span><span class="meta">Lumenwell · $41.99 · B0DLMP4207</span><span class="rv">No review yet</span></span><span class="item"><span class="nm">Braided USB-C Cable, 6 ft, 2-Pack</span><span class="meta">Corda · $16.48 · B0DCBL6062</span><span class="rv on">Review posted, 4 of 5</span></span></span></button>
 </article>
-<div class="file">
-<p class="file-tab"><span class="file-name"><span class="dir">Orders/2026/10-October/</span>Order-112-4418203-6650917.md</span><span class="saved">Saved</span></p>
-<pre class="note" tabindex="0" aria-label="Order-112-4418203-6650917.md"><code><span class="ln" data-f="order_id"><span class="t-r">---</span></span>
+<div class="file rfs-code-card">
+<h3 class="file-tab rfs-code-head"><span class="saved">Markdown</span><span class="file-name"><span class="dir">Orders/2026/10-October/</span>Order-112-4418203-6650917.md</span></h3>
+<pre class="note" tabindex="0" role="region" aria-label="Order-112-4418203-6650917.md"><code><span class="ln" data-f="order_id"><span class="t-r">---</span></span>
 <span class="ln" data-f="order_id"><span class="t-k">type</span>: order</span>
 <span class="ln" data-f="order_id"><span class="t-k">order_id</span>: <span class="t-s">&quot;112-4418203-6650917&quot;</span></span>
 <span class="ln" data-f="date"><span class="t-k">date</span>: <span class="t-s">&quot;October 13, 2026&quot;</span></span>
@@ -128,20 +148,20 @@
 <span class="ln" data-f="items"><span class="t-k">reviewed</span>: <span class="t-p">[</span><span class="t-n">false</span><span class="t-p">,</span> <span class="t-y">true</span><span class="t-p">]</span></span>
 <span class="ln" data-f="items"><span class="t-k">rating</span>: <span class="t-p">[</span><span class="t-s">&quot;&quot;</span><span class="t-p">,</span> <span class="t-s">&quot;4&quot;</span><span class="t-p">]</span></span>
 <span class="ln" data-f="items"><span class="t-r">---</span></span>
-<span class="ln" data-f="body"><span class="t-h"># Order 112-4418203-6650917</span></span>
+<span class="ln" data-f="order_id"><span class="t-h"># Order 112-4418203-6650917</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-b">**Order Date:**</span> October 13, 2026</span>
-<span class="ln" data-f="body"><span class="t-b">**Total:**</span> $58.47</span>
-<span class="ln" data-f="body"><span class="t-b">**Status:**</span> Delivered October 15</span>
-<span class="ln" data-f="body"><span class="t-b">**Ship To:**</span> Robin Park</span>
+<span class="ln" data-f="date"><span class="t-b">**Order Date:**</span> October 13, 2026</span>
+<span class="ln" data-f="total"><span class="t-b">**Total:**</span> $58.47</span>
+<span class="ln" data-f="status"><span class="t-b">**Status:**</span> Delivered October 15</span>
+<span class="ln" data-f="ship_to"><span class="t-b">**Ship To:**</span> Robin Park</span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-r">---</span></span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-h">## 📦 Items</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-h">### Clamp-On LED Desk Lamp, Dimmable</span></span>
+<span class="ln" data-f="items"><span class="t-h">### Clamp-On LED Desk Lamp, Dimmable</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-l">![image](assets/B0DLMP4207.jpg)</span></span>
+<span class="ln" data-f="items"><span class="t-l">![image](../../assets/B0DLMP4207.png)</span></span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-h">#### Features</span></span>
 <span class="ln" data-f="body">Clamps to desks up to 2.4 in thick</span>
@@ -158,9 +178,9 @@
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-r">---</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-h">### Braided USB-C Cable, 6 ft, 2-Pack</span></span>
+<span class="ln" data-f="items"><span class="t-h">### Braided USB-C Cable, 6 ft, 2-Pack</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-l">![image](assets/B0DCBL6062.jpg)</span></span>
+<span class="ln" data-f="items"><span class="t-l">![image](../../assets/B0DCBL6062.png)</span></span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-h">#### Features</span></span>
 <span class="ln" data-f="body">Nylon braid, aluminum ends</span>
@@ -178,18 +198,17 @@
 </div>
 </div>
 <div class="order" data-i="1" hidden>
-<p class="route" data-f="route" aria-label="Filed in Orders/2026/09-September"><span>Orders</span><i>/</i><span>2026</span><i>/</i><b>09-September</b></p>
 <article class="slip" aria-label="Order 113-0927751-3104428, as the extension reads it from your order history">
-<i class="scan" aria-hidden="true"></i>
-<div class="sf s-id" data-f="order_id"><span class="k">Order #</span><span class="v">113-0927751-3104428</span><svg class="bars" viewBox="0 0 272 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1v1h-1zM3 0h1v1h-1zM5 0h2v1h-2zM8 0h2v1h-2zM11 0h1v1h-1zM13 0h2v1h-2zM16 0h1v1h-1zM19 0h1v1h-1zM21 0h1v1h-1zM23 0h2v1h-2zM26 0h2v1h-2zM29 0h1v1h-1zM32 0h1v1h-1zM34 0h1v1h-1zM36 0h2v1h-2zM39 0h2v1h-2zM42 0h2v1h-2zM46 0h1v1h-1zM48 0h1v1h-1zM50 0h1v1h-1zM52 0h1v1h-1zM55 0h1v1h-1zM57 0h1v1h-1zM59 0h2v1h-2zM62 0h2v1h-2zM65 0h1v1h-1zM67 0h1v1h-1zM70 0h2v1h-2zM73 0h2v1h-2zM76 0h1v1h-1zM78 0h1v1h-1zM80 0h2v1h-2zM84 0h1v1h-1zM86 0h2v1h-2zM89 0h1v1h-1zM91 0h1v1h-1zM93 0h2v1h-2zM97 0h1v1h-1zM99 0h1v1h-1zM101 0h2v1h-2zM104 0h1v1h-1zM106 0h1v1h-1zM109 0h1v1h-1zM111 0h2v1h-2zM114 0h2v1h-2zM117 0h1v1h-1zM119 0h1v1h-1zM122 0h1v1h-1zM124 0h2v1h-2zM127 0h2v1h-2zM130 0h2v1h-2zM133 0h1v1h-1zM136 0h2v1h-2zM139 0h1v1h-1zM141 0h1v1h-1zM143 0h2v1h-2zM146 0h1v1h-1zM149 0h1v1h-1zM151 0h1v1h-1zM153 0h2v1h-2zM156 0h1v1h-1zM159 0h1v1h-1zM161 0h1v1h-1zM163 0h2v1h-2zM166 0h2v1h-2zM169 0h2v1h-2zM172 0h2v1h-2zM176 0h1v1h-1zM178 0h1v1h-1zM180 0h1v1h-1zM182 0h2v1h-2zM185 0h1v1h-1zM188 0h1v1h-1zM190 0h1v1h-1zM192 0h2v1h-2zM195 0h1v1h-1zM197 0h1v1h-1zM200 0h2v1h-2zM203 0h2v1h-2zM206 0h1v1h-1zM208 0h1v1h-1zM210 0h1v1h-1zM213 0h2v1h-2zM216 0h1v1h-1zM218 0h2v1h-2zM221 0h1v1h-1zM223 0h1v1h-1zM226 0h2v1h-2zM229 0h1v1h-1zM231 0h2v1h-2zM234 0h1v1h-1zM236 0h2v1h-2zM240 0h1v1h-1zM242 0h1v1h-1zM244 0h2v1h-2zM247 0h2v1h-2zM250 0h1v1h-1zM253 0h1v1h-1zM255 0h2v1h-2zM258 0h1v1h-1zM260 0h1v1h-1zM263 0h1v1h-1zM265 0h2v1h-2zM268 0h2v1h-2zM271 0h1v1h-1z"/></svg></div>
-<div class="s-row"><div class="sf" data-f="date"><span class="k">Order placed</span><span class="v">September 2, 2026</span></div><div class="sf" data-f="total"><span class="k">Total</span><span class="v">$23.99</span></div></div>
-<div class="sf s-status" data-f="status"><span class="k">Status</span><span class="v">Delivered September 4</span></div>
-<div class="sf" data-f="ship_to"><span class="k">Ship to</span><span class="v">Robin Park</span></div>
-<div class="sf s-items" data-f="items"><span class="k">1 item</span><ol><li><span class="nm">Pre-Seasoned Cast Iron Skillet, 10 Inch</span><span class="meta">Hearthline · $23.99 · B0DSKL1035</span><span class="rv">No review yet</span></li></ol></div>
+<h3 class="paper">Packing slip</h3>
+<button type="button" class="sf s-id" aria-pressed="false" data-f="order_id"><span class="k">Order #</span><span class="v">113-0927751-3104428</span><svg class="bars" viewBox="0 0 272 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1v1h-1zM3 0h1v1h-1zM5 0h2v1h-2zM8 0h2v1h-2zM11 0h1v1h-1zM13 0h2v1h-2zM16 0h1v1h-1zM19 0h1v1h-1zM21 0h1v1h-1zM23 0h2v1h-2zM26 0h2v1h-2zM29 0h1v1h-1zM32 0h1v1h-1zM34 0h1v1h-1zM36 0h2v1h-2zM39 0h2v1h-2zM42 0h2v1h-2zM46 0h1v1h-1zM48 0h1v1h-1zM50 0h1v1h-1zM52 0h1v1h-1zM55 0h1v1h-1zM57 0h1v1h-1zM59 0h2v1h-2zM62 0h2v1h-2zM65 0h1v1h-1zM67 0h1v1h-1zM70 0h2v1h-2zM73 0h2v1h-2zM76 0h1v1h-1zM78 0h1v1h-1zM80 0h2v1h-2zM84 0h1v1h-1zM86 0h2v1h-2zM89 0h1v1h-1zM91 0h1v1h-1zM93 0h2v1h-2zM97 0h1v1h-1zM99 0h1v1h-1zM101 0h2v1h-2zM104 0h1v1h-1zM106 0h1v1h-1zM109 0h1v1h-1zM111 0h2v1h-2zM114 0h2v1h-2zM117 0h1v1h-1zM119 0h1v1h-1zM122 0h1v1h-1zM124 0h2v1h-2zM127 0h2v1h-2zM130 0h2v1h-2zM133 0h1v1h-1zM136 0h2v1h-2zM139 0h1v1h-1zM141 0h1v1h-1zM143 0h2v1h-2zM146 0h1v1h-1zM149 0h1v1h-1zM151 0h1v1h-1zM153 0h2v1h-2zM156 0h1v1h-1zM159 0h1v1h-1zM161 0h1v1h-1zM163 0h2v1h-2zM166 0h2v1h-2zM169 0h2v1h-2zM172 0h2v1h-2zM176 0h1v1h-1zM178 0h1v1h-1zM180 0h1v1h-1zM182 0h2v1h-2zM185 0h1v1h-1zM188 0h1v1h-1zM190 0h1v1h-1zM192 0h2v1h-2zM195 0h1v1h-1zM197 0h1v1h-1zM200 0h2v1h-2zM203 0h2v1h-2zM206 0h1v1h-1zM208 0h1v1h-1zM210 0h1v1h-1zM213 0h2v1h-2zM216 0h1v1h-1zM218 0h2v1h-2zM221 0h1v1h-1zM223 0h1v1h-1zM226 0h2v1h-2zM229 0h1v1h-1zM231 0h2v1h-2zM234 0h1v1h-1zM236 0h2v1h-2zM240 0h1v1h-1zM242 0h1v1h-1zM244 0h2v1h-2zM247 0h2v1h-2zM250 0h1v1h-1zM253 0h1v1h-1zM255 0h2v1h-2zM258 0h1v1h-1zM260 0h1v1h-1zM263 0h1v1h-1zM265 0h2v1h-2zM268 0h2v1h-2zM271 0h1v1h-1z"/></svg></button>
+<div class="s-row"><button type="button" class="sf" aria-pressed="false" data-f="date"><span class="k">Order placed</span><span class="v">September 2, 2026</span></button><button type="button" class="sf" aria-pressed="false" data-f="total"><span class="k">Total</span><span class="v">$23.99</span></button></div>
+<button type="button" class="sf s-status" aria-pressed="false" data-f="status"><span class="k">Status</span><span class="v">Delivered September 4</span></button>
+<button type="button" class="sf" aria-pressed="false" data-f="ship_to"><span class="k">Ship to</span><span class="v">Robin Park</span></button>
+<button type="button" class="sf s-items" aria-pressed="false" data-f="items"><span class="k">1 item</span><span class="item-list"><span class="item"><span class="nm">Pre-Seasoned Cast Iron Skillet, 10 Inch</span><span class="meta">Hearthline · $23.99 · B0DSKL1035</span><span class="rv">No review yet</span></span></span></button>
 </article>
-<div class="file">
-<p class="file-tab"><span class="file-name"><span class="dir">Orders/2026/09-September/</span>Order-113-0927751-3104428.md</span><span class="saved">Saved</span></p>
-<pre class="note" tabindex="0" aria-label="Order-113-0927751-3104428.md"><code><span class="ln" data-f="order_id"><span class="t-r">---</span></span>
+<div class="file rfs-code-card">
+<h3 class="file-tab rfs-code-head"><span class="saved">Markdown</span><span class="file-name"><span class="dir">Orders/2026/09-September/</span>Order-113-0927751-3104428.md</span></h3>
+<pre class="note" tabindex="0" role="region" aria-label="Order-113-0927751-3104428.md"><code><span class="ln" data-f="order_id"><span class="t-r">---</span></span>
 <span class="ln" data-f="order_id"><span class="t-k">type</span>: order</span>
 <span class="ln" data-f="order_id"><span class="t-k">order_id</span>: <span class="t-s">&quot;113-0927751-3104428&quot;</span></span>
 <span class="ln" data-f="date"><span class="t-k">date</span>: <span class="t-s">&quot;September 2, 2026&quot;</span></span>
@@ -203,20 +222,20 @@
 <span class="ln" data-f="items"><span class="t-k">reviewed</span>: <span class="t-p">[</span><span class="t-n">false</span><span class="t-p">]</span></span>
 <span class="ln" data-f="items"><span class="t-k">rating</span>: <span class="t-p">[</span><span class="t-s">&quot;&quot;</span><span class="t-p">]</span></span>
 <span class="ln" data-f="items"><span class="t-r">---</span></span>
-<span class="ln" data-f="body"><span class="t-h"># Order 113-0927751-3104428</span></span>
+<span class="ln" data-f="order_id"><span class="t-h"># Order 113-0927751-3104428</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-b">**Order Date:**</span> September 2, 2026</span>
-<span class="ln" data-f="body"><span class="t-b">**Total:**</span> $23.99</span>
-<span class="ln" data-f="body"><span class="t-b">**Status:**</span> Delivered September 4</span>
-<span class="ln" data-f="body"><span class="t-b">**Ship To:**</span> Robin Park</span>
+<span class="ln" data-f="date"><span class="t-b">**Order Date:**</span> September 2, 2026</span>
+<span class="ln" data-f="total"><span class="t-b">**Total:**</span> $23.99</span>
+<span class="ln" data-f="status"><span class="t-b">**Status:**</span> Delivered September 4</span>
+<span class="ln" data-f="ship_to"><span class="t-b">**Ship To:**</span> Robin Park</span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-r">---</span></span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-h">## 📦 Items</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-h">### Pre-Seasoned Cast Iron Skillet, 10 Inch</span></span>
+<span class="ln" data-f="items"><span class="t-h">### Pre-Seasoned Cast Iron Skillet, 10 Inch</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-l">![image](assets/B0DSKL1035.jpg)</span></span>
+<span class="ln" data-f="items"><span class="t-l">![image](../../assets/B0DSKL1035.png)</span></span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-h">#### Features</span></span>
 <span class="ln" data-f="body">Pre-seasoned with vegetable oil</span>
@@ -235,18 +254,17 @@
 </div>
 </div>
 <div class="order" data-i="2" hidden>
-<p class="route" data-f="route" aria-label="Filed in Orders/2026/08-August"><span>Orders</span><i>/</i><span>2026</span><i>/</i><b>08-August</b></p>
 <article class="slip" aria-label="Order 114-6203318-0071592, as the extension reads it from your order history">
-<i class="scan" aria-hidden="true"></i>
-<div class="sf s-id" data-f="order_id"><span class="k">Order #</span><span class="v">114-6203318-0071592</span><svg class="bars" viewBox="0 0 272 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1v1h-1zM3 0h1v1h-1zM5 0h2v1h-2zM8 0h2v1h-2zM11 0h1v1h-1zM13 0h2v1h-2zM16 0h1v1h-1zM19 0h1v1h-1zM21 0h1v1h-1zM23 0h2v1h-2zM26 0h2v1h-2zM29 0h1v1h-1zM32 0h1v1h-1zM34 0h1v1h-1zM36 0h2v1h-2zM39 0h1v1h-1zM41 0h1v1h-1zM44 0h2v1h-2zM47 0h1v1h-1zM49 0h2v1h-2zM52 0h1v1h-1zM55 0h1v1h-1zM57 0h1v1h-1zM59 0h2v1h-2zM62 0h2v1h-2zM65 0h1v1h-1zM67 0h2v1h-2zM71 0h2v1h-2zM74 0h1v1h-1zM76 0h1v1h-1zM78 0h1v1h-1zM80 0h2v1h-2zM84 0h1v1h-1zM86 0h1v1h-1zM88 0h2v1h-2zM91 0h1v1h-1zM93 0h1v1h-1zM96 0h2v1h-2zM99 0h2v1h-2zM102 0h1v1h-1zM104 0h2v1h-2zM107 0h2v1h-2zM111 0h1v1h-1zM113 0h1v1h-1zM115 0h1v1h-1zM117 0h2v1h-2zM120 0h2v1h-2zM124 0h1v1h-1zM126 0h1v1h-1zM128 0h1v1h-1zM130 0h2v1h-2zM133 0h1v1h-1zM136 0h1v1h-1zM138 0h1v1h-1zM140 0h2v1h-2zM143 0h2v1h-2zM146 0h1v1h-1zM149 0h1v1h-1zM151 0h2v1h-2zM154 0h1v1h-1zM156 0h1v1h-1zM159 0h1v1h-1zM161 0h1v1h-1zM163 0h2v1h-2zM166 0h2v1h-2zM169 0h1v1h-1zM171 0h1v1h-1zM174 0h2v1h-2zM177 0h2v1h-2zM180 0h1v1h-1zM182 0h1v1h-1zM184 0h1v1h-1zM187 0h2v1h-2zM190 0h2v1h-2zM193 0h1v1h-1zM195 0h1v1h-1zM197 0h1v1h-1zM200 0h1v1h-1zM202 0h2v1h-2zM205 0h2v1h-2zM208 0h2v1h-2zM211 0h1v1h-1zM214 0h1v1h-1zM216 0h1v1h-1zM218 0h2v1h-2zM221 0h2v1h-2zM224 0h1v1h-1zM227 0h2v1h-2zM230 0h1v1h-1zM232 0h1v1h-1zM234 0h1v1h-1zM236 0h2v1h-2zM240 0h1v1h-1zM242 0h2v1h-2zM245 0h1v1h-1zM247 0h1v1h-1zM249 0h2v1h-2zM253 0h1v1h-1zM255 0h1v1h-1zM257 0h2v1h-2zM260 0h1v1h-1zM263 0h1v1h-1zM265 0h2v1h-2zM268 0h2v1h-2zM271 0h1v1h-1z"/></svg></div>
-<div class="s-row"><div class="sf" data-f="date"><span class="k">Order placed</span><span class="v">August 21, 2026</span></div><div class="sf" data-f="total"><span class="k">Total</span><span class="v">$12.99</span></div></div>
-<div class="sf s-status" data-f="status"><span class="k">Status</span><span class="v">Delivered August 23</span></div>
-<div class="sf" data-f="ship_to"><span class="k">Ship to</span><span class="v">Robin Park</span></div>
-<div class="sf s-items" data-f="items"><span class="k">1 item</span><ol><li><span class="nm">Dot Grid Notebook, A5, 3-Pack</span><span class="meta">Margin · $12.99 · B0DNTB2213</span><span class="rv">No review yet</span></li></ol></div>
+<h3 class="paper">Packing slip</h3>
+<button type="button" class="sf s-id" aria-pressed="false" data-f="order_id"><span class="k">Order #</span><span class="v">114-6203318-0071592</span><svg class="bars" viewBox="0 0 272 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1v1h-1zM3 0h1v1h-1zM5 0h2v1h-2zM8 0h2v1h-2zM11 0h1v1h-1zM13 0h2v1h-2zM16 0h1v1h-1zM19 0h1v1h-1zM21 0h1v1h-1zM23 0h2v1h-2zM26 0h2v1h-2zM29 0h1v1h-1zM32 0h1v1h-1zM34 0h1v1h-1zM36 0h2v1h-2zM39 0h1v1h-1zM41 0h1v1h-1zM44 0h2v1h-2zM47 0h1v1h-1zM49 0h2v1h-2zM52 0h1v1h-1zM55 0h1v1h-1zM57 0h1v1h-1zM59 0h2v1h-2zM62 0h2v1h-2zM65 0h1v1h-1zM67 0h2v1h-2zM71 0h2v1h-2zM74 0h1v1h-1zM76 0h1v1h-1zM78 0h1v1h-1zM80 0h2v1h-2zM84 0h1v1h-1zM86 0h1v1h-1zM88 0h2v1h-2zM91 0h1v1h-1zM93 0h1v1h-1zM96 0h2v1h-2zM99 0h2v1h-2zM102 0h1v1h-1zM104 0h2v1h-2zM107 0h2v1h-2zM111 0h1v1h-1zM113 0h1v1h-1zM115 0h1v1h-1zM117 0h2v1h-2zM120 0h2v1h-2zM124 0h1v1h-1zM126 0h1v1h-1zM128 0h1v1h-1zM130 0h2v1h-2zM133 0h1v1h-1zM136 0h1v1h-1zM138 0h1v1h-1zM140 0h2v1h-2zM143 0h2v1h-2zM146 0h1v1h-1zM149 0h1v1h-1zM151 0h2v1h-2zM154 0h1v1h-1zM156 0h1v1h-1zM159 0h1v1h-1zM161 0h1v1h-1zM163 0h2v1h-2zM166 0h2v1h-2zM169 0h1v1h-1zM171 0h1v1h-1zM174 0h2v1h-2zM177 0h2v1h-2zM180 0h1v1h-1zM182 0h1v1h-1zM184 0h1v1h-1zM187 0h2v1h-2zM190 0h2v1h-2zM193 0h1v1h-1zM195 0h1v1h-1zM197 0h1v1h-1zM200 0h1v1h-1zM202 0h2v1h-2zM205 0h2v1h-2zM208 0h2v1h-2zM211 0h1v1h-1zM214 0h1v1h-1zM216 0h1v1h-1zM218 0h2v1h-2zM221 0h2v1h-2zM224 0h1v1h-1zM227 0h2v1h-2zM230 0h1v1h-1zM232 0h1v1h-1zM234 0h1v1h-1zM236 0h2v1h-2zM240 0h1v1h-1zM242 0h2v1h-2zM245 0h1v1h-1zM247 0h1v1h-1zM249 0h2v1h-2zM253 0h1v1h-1zM255 0h1v1h-1zM257 0h2v1h-2zM260 0h1v1h-1zM263 0h1v1h-1zM265 0h2v1h-2zM268 0h2v1h-2zM271 0h1v1h-1z"/></svg></button>
+<div class="s-row"><button type="button" class="sf" aria-pressed="false" data-f="date"><span class="k">Order placed</span><span class="v">August 21, 2026</span></button><button type="button" class="sf" aria-pressed="false" data-f="total"><span class="k">Total</span><span class="v">$12.99</span></button></div>
+<button type="button" class="sf s-status" aria-pressed="false" data-f="status"><span class="k">Status</span><span class="v">Delivered August 23</span></button>
+<button type="button" class="sf" aria-pressed="false" data-f="ship_to"><span class="k">Ship to</span><span class="v">Robin Park</span></button>
+<button type="button" class="sf s-items" aria-pressed="false" data-f="items"><span class="k">1 item</span><span class="item-list"><span class="item"><span class="nm">Dot Grid Notebook, A5, 3-Pack</span><span class="meta">Margin · $12.99 · B0DNTB2213</span><span class="rv">No review yet</span></span></span></button>
 </article>
-<div class="file">
-<p class="file-tab"><span class="file-name"><span class="dir">Orders/2026/08-August/</span>Order-114-6203318-0071592.md</span><span class="saved">Saved</span></p>
-<pre class="note" tabindex="0" aria-label="Order-114-6203318-0071592.md"><code><span class="ln" data-f="order_id"><span class="t-r">---</span></span>
+<div class="file rfs-code-card">
+<h3 class="file-tab rfs-code-head"><span class="saved">Markdown</span><span class="file-name"><span class="dir">Orders/2026/08-August/</span>Order-114-6203318-0071592.md</span></h3>
+<pre class="note" tabindex="0" role="region" aria-label="Order-114-6203318-0071592.md"><code><span class="ln" data-f="order_id"><span class="t-r">---</span></span>
 <span class="ln" data-f="order_id"><span class="t-k">type</span>: order</span>
 <span class="ln" data-f="order_id"><span class="t-k">order_id</span>: <span class="t-s">&quot;114-6203318-0071592&quot;</span></span>
 <span class="ln" data-f="date"><span class="t-k">date</span>: <span class="t-s">&quot;August 21, 2026&quot;</span></span>
@@ -260,20 +278,20 @@
 <span class="ln" data-f="items"><span class="t-k">reviewed</span>: <span class="t-p">[</span><span class="t-n">false</span><span class="t-p">]</span></span>
 <span class="ln" data-f="items"><span class="t-k">rating</span>: <span class="t-p">[</span><span class="t-s">&quot;&quot;</span><span class="t-p">]</span></span>
 <span class="ln" data-f="items"><span class="t-r">---</span></span>
-<span class="ln" data-f="body"><span class="t-h"># Order 114-6203318-0071592</span></span>
+<span class="ln" data-f="order_id"><span class="t-h"># Order 114-6203318-0071592</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-b">**Order Date:**</span> August 21, 2026</span>
-<span class="ln" data-f="body"><span class="t-b">**Total:**</span> $12.99</span>
-<span class="ln" data-f="body"><span class="t-b">**Status:**</span> Delivered August 23</span>
-<span class="ln" data-f="body"><span class="t-b">**Ship To:**</span> Robin Park</span>
+<span class="ln" data-f="date"><span class="t-b">**Order Date:**</span> August 21, 2026</span>
+<span class="ln" data-f="total"><span class="t-b">**Total:**</span> $12.99</span>
+<span class="ln" data-f="status"><span class="t-b">**Status:**</span> Delivered August 23</span>
+<span class="ln" data-f="ship_to"><span class="t-b">**Ship To:**</span> Robin Park</span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-r">---</span></span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-h">## 📦 Items</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-h">### Dot Grid Notebook, A5, 3-Pack</span></span>
+<span class="ln" data-f="items"><span class="t-h">### Dot Grid Notebook, A5, 3-Pack</span></span>
 <span class="ln" data-f="body"></span>
-<span class="ln" data-f="body"><span class="t-l">![image](assets/B0DNTB2213.jpg)</span></span>
+<span class="ln" data-f="items"><span class="t-l">![image](../../assets/B0DNTB2213.png)</span></span>
 <span class="ln" data-f="body"></span>
 <span class="ln" data-f="body"><span class="t-h">#### Features</span></span>
 <span class="ln" data-f="body">120 numbered pages each</span>
@@ -292,163 +310,162 @@
 </div>
 </div>
 <!-- samples:end -->
-      <figcaption id="bench-cap">
-        <button class="next" type="button" id="next">Sync the next order</button><span class="sr-only" aria-live="polite" id="said"></span>
-        <span class="cap">A simulation with three made-up orders. Each note is what the server wrote for that order, unedited: <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/tree/main/docs/samples">docs/samples</a>.</span>
-      </figcaption>
-    </figure>
+          <div class="studio-foot" id="bench-cap">
+            <p id="said" role="status">Select a field on the slip to trace its value.</p>
+            <div class="actions">
+              <button type="button" class="rfs-btn rfs-btn-outline" id="copy-note"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-copy"></use></svg> Copy Markdown</button>
+              <a class="rfs-btn rfs-btn-beacon" id="save-note" href="samples/Orders/2026/10-October/Order-112-4418203-6650917.md" download><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-download"></use></svg> Save note</a>
+            </div>
+          </div>
+        </div>
+        <p class="footnote">The preview uses local examples. Save note downloads just the Markdown. For images, keep the sample folder structure. <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/tree/main/docs/samples">Read the sample files <svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-arrow-up-right"></use></svg></a></p>
+      </section>
 
-    <div class="install" id="install">
-      <h2>Install</h2>
-      <div class="tabs" role="tablist" aria-label="Platform">
-        <button role="tab" type="button" id="tab-win" aria-controls="pane-win" aria-selected="true">Windows</button>
-        <button role="tab" type="button" id="tab-lin" aria-controls="pane-lin" aria-selected="false" tabindex="-1">Linux</button>
-      </div>
-      <div class="pane" role="tabpanel" id="pane-win" aria-labelledby="tab-win">
-        <p class="pane-note">PowerShell. Installs the tray app and starts it with Windows.</p>
-        <div class="rfs-code-card"><div class="rfs-code-head"><span class="rfs-badge b-steel"><span class="k">[ps1]</span> PowerShell</span><button class="copy" type="button" data-copy="$zip = &quot;$env:TEMP\amazon-order-sync-windows.zip&quot;&#10;Invoke-WebRequest https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip -OutFile $zip&#10;Expand-Archive $zip &quot;$env:LOCALAPPDATA\Programs\amazon-order-sync&quot; -Force&#10;Set-ExecutionPolicy -Scope Process Bypass; &amp; &quot;$env:LOCALAPPDATA\Programs\amazon-order-sync\install.ps1&quot;">Copy</button></div><pre class="rfs-code-block"><code><span class="cl"><span class="rfs-tok-fn">$zip</span> = <span class="rfs-tok-str">"$env:TEMP\amazon-order-sync-windows.zip"</span></span><span class="cl"><span class="rfs-tok-kw">Invoke-WebRequest</span> <span class="rfs-tok-str">https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip</span> <span class="rfs-tok-fn">-OutFile</span> $zip</span><span class="cl"><span class="rfs-tok-kw">Expand-Archive</span> $zip <span class="rfs-tok-str">"$env:LOCALAPPDATA\Programs\amazon-order-sync"</span> <span class="rfs-tok-fn">-Force</span></span><span class="cl"><span class="rfs-tok-kw">Set-ExecutionPolicy</span> <span class="rfs-tok-fn">-Scope</span> Process Bypass; &amp; <span class="rfs-tok-str">"$env:LOCALAPPDATA\Programs\amazon-order-sync\install.ps1"</span></span></code></pre></div>
-      </div>
-      <div class="pane" role="tabpanel" id="pane-lin" aria-labelledby="tab-lin" hidden>
-        <p class="pane-note">A systemd user service. One static program for any x86-64 Linux; nothing else to install.</p>
-        <div class="rfs-code-card"><div class="rfs-code-head"><span class="rfs-badge b-steel"><span class="k">[sh]</span> Linux systemd</span><button class="copy" type="button" data-copy="curl -fsSL https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-linux.tar.gz | tar xz &amp;&amp; ./amazon-order-sync/install.sh">Copy</button></div><pre class="rfs-code-block"><code><span class="cl"><span class="rfs-tok-kw">curl</span> <span class="rfs-tok-fn">-fsSL</span> <span class="rfs-tok-str">https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-linux.tar.gz</span> | <span class="rfs-tok-kw">tar</span> <span class="rfs-tok-fn">xz</span> &amp;&amp; <span class="rfs-tok-str">./amazon-order-sync/install.sh</span></span></code></pre></div>
-      </div>
-      <ol class="then">
-        <li>Open <code>brave://extensions</code> (or <code>chrome://</code>, <code>edge://</code>), turn on Developer mode, choose <b>Load unpacked</b> and pick the <code>browser-extension</code> folder the installer prints.</li>
-        <li>Open your Amazon order history and press <b>Sync Current Page</b> in the extension.</li>
-      </ol>
-    </div>
-  </div>
-</section>
-
-<section id="notes" class="notes" aria-labelledby="notes-h">
-  <div class="wrap notes-grid">
-    <div class="notes-text">
-      <h2 id="notes-h">One file per order</h2>
-      <p>The server files each order as <code>Order-&lt;order&nbsp;number&gt;.md</code> under <code>Orders/&lt;year&gt;/&lt;month&gt;/</code> in your notes folder, which is <code>~/AmazonOrders</code> unless you set <code>notesPath</code>. Product images go in <code>Orders/assets/</code>, named by ASIN.</p>
-      <p>The frontmatter is plain YAML with one array per field, in item order: the second brand, price and ASIN belong to the second item. Each item gets a review section with a <b>Posted to Amazon?</b> box.</p>
-      <p>Syncing an order again rewrites its details and keeps what you wrote: a review typed under the placeholder, a draft you saved, a box you&nbsp;ticked.</p>
-    </div>
-    <figure class="tree" aria-labelledby="tree-cap">
-<!-- files:begin -->
+      <section class="section wrap duo" id="notes" aria-labelledby="notes-h">
+        <div>
+          <p class="eyebrow">Local storage</p>
+          <h2 id="notes-h">One file per order</h2>
+          <p class="explain">The order date determines the folder. Each note includes the items, status and review details. Sync the same order again to update the file and keep your drafts.</p>
+          <p class="footnote" id="tree-cap">This folder shows the three sample notes and the four product images that the app caches separately.</p>
+        </div>
+        <!-- files:begin -->
 <ul class="tree-list">
 <li class="tr-root">~/AmazonOrders/Orders/</li>
 <li><span class="tr-d">2026<i>/</i>08-August<i>/</i></span><span class="tr-f"><span>Order-114-6203318-0071592.md</span></span></li>
 <li><span class="tr-d">2026<i>/</i>09-September<i>/</i></span><span class="tr-f"><span>Order-113-0927751-3104428.md</span></span></li>
 <li><span class="tr-d">2026<i>/</i>10-October<i>/</i></span><span class="tr-f"><span>Order-112-4418203-6650917.md</span></span></li>
-<li><span class="tr-d">assets<i>/</i></span><span class="tr-f"><span>B0DCBL6062.jpg</span><span>B0DLMP4207.jpg</span><span>B0DNTB2213.jpg</span><span>B0DSKL1035.jpg</span></span></li>
+<li><span class="tr-d">assets<i>/</i></span><span class="tr-f"><span>B0DCBL6062.png</span><span>B0DLMP4207.png</span><span>B0DNTB2213.png</span><span>B0DSKL1035.png</span></span></li>
 </ul>
 <!-- files:end -->
-      <figcaption id="tree-cap">Every file the server wrote for the three made-up orders above (<a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/samples/files.txt">files.txt</a>).</figcaption>
-    </figure>
-  </div>
-</section>
+      </section>
+      <section class="section wrap" id="screens" aria-labelledby="screens-h">
+        <p class="eyebrow">Dashboard</p>
+        <h2 id="screens-h">Revisit a purchase</h2>
+        <p class="explain">Compare months, then open Orders to find the item you bought. Press <kbd>/</kbd> in the dashboard to start a search.</p>
+        <figure class="studio screen">
+          <div class="studio-head">
+            <div class="switches" role="group" aria-label="Dashboard screenshot">
+              <button type="button" aria-pressed="true" data-screen="overview">Overview</button>
+              <button type="button" aria-pressed="false" data-screen="orders">Orders</button>
+            </div>
+            <a href="assets/dashboard-overview-dark.webp" id="full" class="rfs-btn rfs-btn-outline">Full size <svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-arrow-up-right"></use></svg></a>
+          </div>
+          <img id="dashboard" src="assets/dashboard-overview-dark.webp" alt="Overview of the three sample orders. Together they cost $95.45." width="1227" height="895" loading="lazy">
+          <figcaption id="screen-caption">Overview groups spending by currency and shows recent activity.</figcaption>
+        </figure>
+      </section>
+      <section class="section wrap" id="install" aria-labelledby="install-h">
+        <p class="eyebrow">Version 3.1.0</p>
+        <h2 id="install-h">Install Amazon Order Sync</h2>
+        <p class="explain">Choose your operating system. Each package includes the app and its browser extension. Use your regular user account.</p>
+        <div class="studio setup">
+          <div class="studio-head">
+            <div class="switches" role="group" aria-label="Operating system">
+              <button type="button" aria-pressed="true" data-os="win" id="tab-win" aria-controls="pane-win">Windows</button>
+              <button type="button" aria-pressed="false" data-os="lin" id="tab-lin" aria-controls="pane-lin">Linux</button>
+            </div>
+            <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/SHA256SUMS.txt">Verify downloads <svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-shield-check"></use></svg></a>
+          </div>
+          <div class="installer" id="pane-win" aria-labelledby="tab-win" role="group">
+            <div>
+              <h3>Windows · x64</h3>
+              <p>Extract the ZIP to a folder you plan to keep. This folder is the installation.</p>
+              <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip" class="rfs-btn rfs-btn-beacon"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-download"></use></svg> Download ZIP</a>
+            </div>
+            <div>
+              <p>Open PowerShell in the extracted folder and run the installer. It starts the tray app, adds a desktop shortcut and sets the app to run at sign-in.</p>
+              <div class="rfs-code-card">
+                <div class="rfs-code-head"><span>PowerShell</span><button type="button" class="rfs-btn rfs-btn-outline" data-copy="win-command"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-copy"></use></svg> Copy command</button></div>
+                <pre><code id="win-command"><span class="rfs-tok-kw">.\install.ps1</span></code></pre>
+              </div>
+            </div>
+          </div>
+          <div class="installer" id="pane-lin" aria-labelledby="tab-lin" role="group" hidden>
+            <div>
+              <h3>Linux · x64</h3>
+              <p>Extract the archive and open a terminal in the <code>amazon-order-sync</code> folder.</p>
+              <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-linux.tar.gz" class="rfs-btn rfs-btn-beacon"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-download"></use></svg> Download tar.gz</a>
+            </div>
+            <div>
+              <p>Run the installer to start a systemd user service. Without systemd, follow the manual start instructions printed by the installer.</p>
+              <div class="rfs-code-card">
+                <div class="rfs-code-head"><span>Bash</span><button type="button" class="rfs-btn rfs-btn-outline" data-copy="lin-command"><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-copy"></use></svg> Copy command</button></div>
+                <pre><code id="lin-command"><span class="rfs-tok-kw">bash</span> ./install.sh</code></pre>
+              </div>
+            </div>
+          </div>
+          <ol class="steps">
+            <li><h3>Load the extension</h3><p>In the extensions manager in Brave, Edge, Chromium or Chrome, enable Developer mode and choose <strong>Load unpacked</strong>.</p><p id="ext-folder">Select <code>browser-extension</code> in the extracted folder.</p></li>
+            <li><h3>Save one page</h3><p>Sign in to Amazon in your browser and open Your Orders. Choose <strong>Sync current page</strong> in the extension. Wait for the saved count.</p></li>
+            <li><h3>Check the dashboard</h3><p>Choose <strong>Open dashboard</strong> in the extension, or visit <code>http://127.0.0.1:27483</code> on this computer. Check the latest order before syncing all pages.</p></li>
+          </ol>
+        </div>
+        <p class="footnote"><a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/USAGE.md">Install and upgrade guide</a> · <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-3.1.0-dev-windows-x64.zip">Offline Windows development kit</a> · <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases">All releases</a></p>
+      </section>
 
-<section id="whats-in-it" class="parts" aria-labelledby="parts-h">
-  <div class="wrap">
-    <h2 id="parts-h">What’s in it</h2>
-    <p class="lede">Everything runs on your computer. Nothing goes to any other server unless you add a Gemini key for review drafts.</p>
-    <table class="packing">
-      <thead><tr><th scope="col"><span class="sr-only">Number</span></th><th scope="col">Part</th><th scope="col">What it does</th></tr></thead>
-      <tbody>
-        <tr><td class="n">01</td><th scope="row">Local server<span class="where">src/</span></th><td>One small Rust program with nothing else to install, on <code>127.0.0.1:27483</code>. Writes the notes, caches the images, and serves the dashboard and the <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/api.md">HTTP API</a>.</td></tr>
-        <tr><td class="n">02</td><th scope="row">Browser extension<span class="where">browser-extension/</span></th><td>Reads your Amazon order pages and sends them to the server: <b>Sync Current Page</b>, or <b>Auto-Sync All Pages</b> from its popup. Fills Amazon’s review form from a draft you saved, for you to check and post.</td></tr>
-        <tr><td class="n">03</td><th scope="row">Dashboard<span class="where">127.0.0.1:27483</span></th><td>Spend by month, every order searchable, price drops on things you bought, repeat purchases, review drafts, sync status, CSV and JSON export, and an import for Amazon’s “Request My Data” export.</td></tr>
-        <tr><td class="n">04</td><th scope="row">Headless sync<span class="where">autoSyncEnabled</span></th><td>After a one-time login, the server runs your browser headless with the real extension on a schedule. No cookie scraping and no browser window.</td></tr>
-        <tr><td class="n">05</td><th scope="row">Tray app<span class="where">Windows</span></th><td>The same program, in the tray: runs the server, shows notifications, and has a menu for sync, login, the notes folder, the config and the logs. On Linux a systemd user service does the same job.</td></tr>
-        <tr><td class="n">06</td><th scope="row">Review drafts<span class="where">geminiApiKey</span></th><td>Optional. With a Gemini key, the server drafts a review per item for you to rewrite in your own words. You post it yourself.</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section id="screens" class="screens" aria-labelledby="screens-h">
-  <div class="wrap">
-    <h2 id="screens-h">The dashboard</h2>
-    <figure class="shot">
-      <img class="only-night" src="assets/dashboard-overview-dark.webp" alt="The dashboard’s Overview tab: order count, lifetime spend, review counts, a monthly spend chart and recent orders" width="1800" height="1140" loading="lazy">
-      <img class="only-day" src="assets/dashboard-overview-light.webp" alt="The dashboard’s Overview tab: order count, lifetime spend, review counts, a monthly spend chart and recent orders" width="1800" height="1140" loading="lazy">
-      <figcaption><b>Overview.</b> Totals, spend for the last 12 months, and CSV or JSON export of every order.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img class="only-night" src="assets/dashboard-orders-dark.webp" alt="The Orders tab: orders grouped by month with status, ship-to, items and review state" width="1800" height="1140" loading="lazy">
-      <img class="only-day" src="assets/dashboard-orders-light.webp" alt="The Orders tab: orders grouped by month with status, ship-to, items and review state" width="1800" height="1140" loading="lazy">
-      <figcaption><b>Orders.</b> Grouped by year and month, with status, items and review state. Press <kbd>/</kbd> to search.</figcaption>
-    </figure>
-    <p class="note-small">Both screens show made-up orders.</p>
-  </div>
-</section>
-
-<section id="privacy" class="privacy" aria-labelledby="privacy-h">
-  <div class="wrap">
-    <h2 id="privacy-h">What leaves your computer</h2>
-    <div class="privacy-grid">
-      <div class="stays">
-        <h3>Stays here</h3>
-        <p>Your orders, the notes, the images, the config, and the headless browser profile with your signed-in Amazon session. Delete that profile to sign out.</p>
+      <section class="section wrap" id="whats-in-it" aria-labelledby="parts-h">
+        <p class="eyebrow">How it works</p>
+        <h2 id="parts-h">Choose how to sync</h2>
+        <div class="features">
+          <article><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-globe"></use></svg><h3>From your browser</h3><p>The extension reads your order pages and sends the details to a small server on your own computer.</p></article>
+          <article><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-clock"></use></svg><h3>On a schedule</h3><p>For automatic runs, sign in once in a separate browser profile. Use Brave, Edge or Chromium for this option.</p></article>
+          <article><svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-file"></use></svg><h3>From a CSV</h3><p>Import past purchases from your Amazon data export in Overview. Review the results before adding more orders.</p></article>
+        </div>
+      </section>
+      <section class="section wrap duo" id="privacy" aria-labelledby="privacy-h">
+        <div>
+          <p class="eyebrow">Privacy</p>
+          <h2 id="privacy-h">Where your data goes</h2>
+          <p class="explain">No separate app account or analytics. Sync connects to Amazon and fetches product images. The dashboard runs on the loopback address of your computer.</p>
+        </div>
+        <div class="copy">
+          <h3>Stored on this device</h3>
+          <p>Your orders, reviews and images stay in your notes folder. A separate profile stores your Amazon sign-in for scheduled runs. Keep both folders private.</p>
+          <h3>Optional review drafts</h3>
+          <p>Adding a Gemini key sends product details and review examples to Google. These can include up to three of your posted reviews. Leave the key empty and <code>GEMINI_API_KEY</code> unset for local notes without Gemini.</p>
+          <p>You decide what to write and submit on Amazon. <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/guide.md">Review the data settings <svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-arrow-up-right"></use></svg></a></p>
+        </div>
+      </section>
+      <section class="section wrap duo" id="config" aria-labelledby="config-h">
+        <div>
+          <p class="eyebrow">Configuration</p>
+          <h2 id="config-h">Local settings</h2>
+          <p class="explain">The installer creates <code>config.json</code> on first run and keeps your settings on upgrade. Restart the app after editing the file.</p>
+          <p class="footnote"><a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/guide.md">Settings and troubleshooting</a> · <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/api.md">Local API</a></p>
+        </div>
+        <dl>
+          <div><dt>Windows</dt><dd><code>%APPDATA%\amazon-order-sync\config.json</code></dd></div>
+          <div><dt>Linux</dt><dd><code>~/.config/amazon-order-sync/config.json</code></dd></div>
+          <div><dt>Notes</dt><dd><code>~/AmazonOrders</code> by default</dd></div>
+          <div><dt>Port</dt><dd><code>27483</code> in both the app and extension</dd></div>
+          <div><dt>Schedule</dt><dd>Off by default. When enabled, every 24 hours unless you set another interval.</dd></div>
+        </dl>
+      </section>
+      <section class="section wrap duo" id="tested" aria-labelledby="tested-h">
+        <div>
+          <p class="eyebrow">Compatibility</p>
+          <h2 id="tested-h">Before you sync</h2>
+          <p class="explain">The desktop releases target Windows and Linux on x64. The extension requires a Chromium browser.</p>
+        </div>
+        <div class="copy">
+          <h3>Browser support</h3>
+          <p>Use the extension manually in Chrome. Amazon can change page layouts, and support varies between regions. Check the first order, date and currency before a large sync.</p>
+          <h3>What the tests cover</h3>
+          <p>The automated checks use sample orders for the local server and note format. They don’t sign in to Amazon or post reviews. <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/actions">View checks <svg class="rfs-icon" aria-hidden="true" width="20" height="20"><use href="rfs-icons.svg#rfs-i-arrow-up-right"></use></svg></a></p>
+          <p><a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/USAGE.md#known-issues">Known issues</a> · <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/CHANGELOG.md">Release notes</a> · <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/security/policy">Security policy</a></p>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap footer-inner">
+        <span>By <a href="https://github.com/Real-Fruit-Snacks">Real-Fruit-Snacks</a>. Independent of Amazon.</span>
+        <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync">GitHub</a>
+        <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/issues">Report an issue</a>
+        <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/LICENSE">MIT license</a>
+        <a href="#top">Back to top</a>
       </div>
-      <div class="leaves">
-        <h3>Sent to Gemini, only if you add a key</h3>
-        <p>For each draft: the product’s name, brand and listing features, up to three public reviews of it, and up to three of your own posted reviews as style samples. Never your order numbers, prices or address.</p>
-      </div>
-    </div>
-    <ul class="guards">
-      <li>The server binds <code>127.0.0.1</code> and refuses any request not addressed to <code>127.0.0.1</code> or <code>localhost</code> on its port, which stops DNS rebinding.</li>
-      <li>It answers only its own dashboard, its own extension (a fixed ID) and local tools without an Origin. Scripts on Amazon pages and other websites get <code>403</code>.</li>
-      <li>Product images are fetched over http(s) only, must be real image types, and are capped at 5&nbsp;MB.</li>
-    </ul>
+    </footer>
   </div>
-</section>
-
-<section id="config" class="config" aria-labelledby="config-h">
-  <div class="wrap config-grid">
-    <div>
-      <h2 id="config-h"><code>config.json</code></h2>
-      <p><code>%APPDATA%\amazon-order-sync\</code> on Windows, <code>~/.config/amazon-order-sync/</code> on Linux, or set <code>AMAZON_SYNC_CONFIG</code>. The installer creates it and never overwrites it. Every key is in the <a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/docs/guide.md#configuration">guide</a>.</p>
-    </div>
-    <table class="keys">
-      <thead><tr><th scope="col">Key</th><th scope="col">Default</th></tr></thead>
-      <tbody>
-        <tr><th scope="row"><code>notesPath</code></th><td><code>~/AmazonOrders</code>: the notes and images</td></tr>
-        <tr><th scope="row"><code>port</code></th><td><code>27483</code>. The extension expects it; change both or neither</td></tr>
-        <tr><th scope="row"><code>autoSyncEnabled</code></th><td><code>false</code>. Headless sync every <code>autoSyncIntervalHours</code> (24)</td></tr>
-        <tr><th scope="row"><code>browserPath</code></th><td>Autodetect. Brave, Edge and Chromium are tried before Chrome</td></tr>
-        <tr><th scope="row"><code>geminiApiKey</code></th><td>Empty. A key turns on review drafts; <code>GEMINI_API_KEY</code> also works</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section id="tested" class="tested" aria-labelledby="tested-h">
-  <div class="wrap tested-grid">
-    <div>
-      <h2 id="tested-h">Tested on</h2>
-      <ul>
-        <li><b>Windows with Brave and the tray app:</b> the maintainer’s own setup, daily.</li>
-        <li><b>CI on every push:</b> the Rust tests and the HTTP tests on Ubuntu and Windows, a parity test against the last Node.js server (2.3.0) that checks every response, note and Gemini prompt match, and the installers checked with Windows PowerShell 5.1, PSScriptAnalyzer and shellcheck.</li>
-        <li><b>Not tested:</b> macOS, Firefox, and Amazon sites other than amazon.com in day-to-day use.</li>
-      </ul>
-    </div>
-    <div>
-      <h2>Known issues</h2>
-      <ul>
-        <li>Google Chrome ignores <code>--load-extension</code> since version 137, so headless sync needs Brave, Edge or Chromium. Manual sync works in Chrome.</li>
-        <li>The extension reads Amazon’s pages as they are today. When Amazon changes them, sync or auto-fill can break until the extension is updated.</li>
-        <li>Each item in a note ends with a <code>---</code> line. If you edit a note by hand, don’t add one inside a review; the dashboard’s editor writes one as <code class="nowrap">- - -</code>.</li>
-      </ul>
-    </div>
-  </div>
-</section>
-</main>
-
-<footer>
-  <div class="wrap">
-    <p>MIT. Not affiliated with Amazon.</p>
-    <nav class="foot-links" aria-label="Footer"><a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync">Source</a><a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/SECURITY.md">Security</a><a href="https://real-fruit-snacks.github.io/">Real-Fruit-Snacks</a></nav>
-  </div>
-</footer>
-</div>
-
-<div id="rfs-toast" class="rfs-toast is-ok" role="status" aria-live="polite" popover="manual"></div>
-<script src="script.js"></script>
+  <div role="status" class="rfs-toast-region" id="rfs-toast"></div>
 </body>
 </html>

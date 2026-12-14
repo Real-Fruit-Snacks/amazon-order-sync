@@ -185,12 +185,15 @@ after(async () => {
 test('3. sync -> orders -> get-review -> mark-posted roundtrip', async () => {
     const health = await api('/api/health');
     assert.equal(health.body.ok, true);
-    assert.equal(health.body.version, '3.0.3');
+    assert.equal(health.body.version, '3.1.0');
 
     const ordersRes = await api('/api/orders');
     assert.equal(ordersRes.status, 200);
-    assert.equal(ordersRes.body.version, '3.0.3');
+    assert.equal(ordersRes.body.version, '3.1.0');
     assert.equal(ordersRes.body.orders.length, 1);
+    const summary = await api('/api/archive-summary');
+    assert.equal(summary.status, 200);
+    assert.deepEqual(summary.body, { count: 1, modified: ordersRes.body.lastSyncAt });
     const order = ordersRes.body.orders[0];
     assert.equal(order.orderId, ORDER_ID);
     assert.equal(order.items.length, 2);
@@ -313,7 +316,7 @@ test('6. export.csv and export.json', async () => {
         json.headers.get('content-disposition'),
         /^attachment; filename="amazon-orders-\d{4}-\d{2}-\d{2}\.json"$/
     );
-    assert.equal(json.body.version, '3.0.3');
+    assert.equal(json.body.version, '3.1.0');
     assert.ok(json.body.exported_at);
     const exported = json.body.orders[0].items.find(i => i.asin === ASIN_A);
     assert.equal(exported.name, 'USB-C Cable 2m');
@@ -2824,7 +2827,7 @@ test('77. legacy vine config keys boot clean; no vine shape anywhere', async (t)
     await waitForServer(base77); // boots clean with the legacy keys present
     const health = await fetch(`${base77}/api/health`).then(r => r.json());
     assert.equal(health.ok, true);
-    assert.equal(health.version, '3.0.3');
+    assert.equal(health.version, '3.1.0');
 
     // Seed one order with a $0.00 item — just a price now, never a flag.
     const sync = await fetch(`${base77}/api/sync`, postJson({
@@ -2953,4 +2956,27 @@ test('v2.2.0: save-review keeps the chosen rating and get-review returns it', as
     assert.deepEqual(got.body, { title: 'Mine', text: 'My own text.', rating: 3 });
     const bad = await call('/api/save-review', postJson({ asin: 'B0RATE0001', title: 'x', text: 'y', rating: 6 }));
     assert.equal(bad.status, 400);
+});
+
+test('review edits stay with the selected order when the same product is bought again', async () => {
+    const asin = 'B0DUPE0001';
+    const first = '115-9910000-0000011';
+    const second = '115-9910000-0000022';
+    for (const order_id of [first, second]) {
+        const synced = await api('/api/sync', postJson({
+            order_id, date: 'October 1, 2026', status: 'Delivered',
+            items: [{ asin, name: 'Notebook', link: '', current_price: '$5', image: '' }]
+        }));
+        assert.equal(synced.status, 200);
+    }
+    const draft = { asin, orderId: first, title: 'Paper', text: 'Works with ink.', rating: 4 };
+    assert.equal((await api('/api/save-review', postJson(draft))).status, 200);
+    assert.equal((await api('/api/save-review', postJson({ ...draft, orderId: 'missing' }))).status, 404);
+    assert.equal((await api('/api/mark-posted', postJson({ asin, orderId: second, posted: true }))).status, 200);
+    const { orders } = (await api('/api/orders')).body;
+    const item = id => orders.find(order => order.orderId === id).items[0];
+    assert.equal(item(first).reviewText, draft.text);
+    assert.equal(item(first).posted, false);
+    assert.notEqual(item(second).reviewText, draft.text);
+    assert.equal(item(second).posted, true);
 });

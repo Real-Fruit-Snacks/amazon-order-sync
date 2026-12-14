@@ -39,3 +39,19 @@ node_modules/
 
 # --- signing key for the extension ID (never commit) ---------------------
 *.pem
+
+# Local instructions and working files
+AGENTS.md
+AGENTS.override.md
+.codex/
+/docs/assets/cover-light.png
+/docs/assets/cover-dark.png
+/docs/assets/social-light.png
+__pycache__/
+*.pyc
+/docs/assets/social.png
+/docs/assets/landscape-*.svg
+.env
+.env.*
+!.env.example
+*.tar.gz

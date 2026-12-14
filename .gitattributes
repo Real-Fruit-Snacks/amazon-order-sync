@@ -6,3 +6,22 @@ amazon-order-sync.service text eol=lf
 *.woff2 binary
 # Built into the program: the same bytes on every OS, whatever the checkout does.
 server/dashboard.html text eol=lf
+docs/rfs.css text eol=lf
+docs/rfs-components.css text eol=lf
+docs/rfs-motion.js text eol=lf
+docs/rfs-icons.svg text eol=lf
+docs/icon.svg text eol=lf
+*.webp binary
+# Generated examples must match the committed bytes on Windows and Linux.
+docs/USAGE.md text eol=lf
+docs/assets/cover-*.svg text eol=lf
+docs/assets/slip-*.svg text eol=lf
+docs/index.html text eol=lf
+docs/samples/**/*.md text eol=lf
+docs/samples/files.txt text eol=lf
+docs/assets/parcel.svg text eol=lf
+server/dashboard.css text eol=lf
+server/dashboard.js text eol=lf
+browser-extension/*.js text eol=lf
+browser-extension/*.css text eol=lf
+browser-extension/*.html text eol=lf

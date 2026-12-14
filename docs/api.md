@@ -8,6 +8,7 @@ The server listens on `http://127.0.0.1:27483` (the `port` setting). It answers 
 | `GET /api/check?order_id=`   | Whether an order note exists and is complete (extension).        |
 | `GET /api/get-review?asin=`  | Fetch one item's saved review draft (extension auto-fill).       |
 | `POST /api/sync`             | Create/update an order note (5 MB limit).                        |
+| `GET /api/archive-summary`   | Local note count and latest file modification time, `{count, modified}`. The timestamp is in Unix milliseconds or `null` for an empty archive. No order details are returned. |
 | `GET /api/orders`            | Parsed JSON of every order note (dashboard). Meta includes `lastSyncAt`, `syncReminderDays`, `priceDrops`, `missingReviews` (confirmed removed reviews: `asin`, `name`, `orderId`, `since`), `gemini` (`used`, `limit`, `remaining`, `day`), `reviewCutoffDays`, and `headless` (`enabled`, `running`, `loginBlocked`, `runStartedAt`, `lastRunAt`, `lastResult`, `lastError`, `ordersSynced`, `intervalHours`, `browserFound`, `history`, `lastReviewCheckAt`, `lastOptions`, `guidance`); items include `helpfulVotes`, `tone`, `listingPrice`, `repeatCount`, `reviewMissing`, and `beyondCutoff`. |
 | `POST /api/mark-posted`      | Tick/untick an item's `Posted to Amazon?` checkbox.              |
 | `POST /api/save-review`      | Rewrite one item's draft title/body, checkbox preserved.         |
@@ -32,8 +33,10 @@ The server listens on `http://127.0.0.1:27483` (the `port` setting). It answers 
 | `GET /api/gemini-usage`      | Today's Gemini request count and limit. |
 | `GET /api/health`            | `{ok, version, pid, platform, notesPath, browserFound, headlessRunning}`; the tray app polls it. |
 
-Four supporting routes: `GET /assets/<file>` serves the cached product images
-from `Orders/assets/`, `GET /fonts/<file>` serves the bundled typeface, and
-`GET /favicon.ico` / `GET /icons/<file>` serve the bundled dashboard icons.
+### Selecting a purchase
 
-The dashboard uses the Cyclorama Dawn `v2.1.0` brand palette ([rfs-brand](https://github.com/Real-Fruit-Snacks/rfs-brand)) and bundles Big Shoulders Stencil, Albert Sans, and Azeret Mono (OFL 1.1, `server/fonts/OFL.txt`), served from `GET /fonts/<file>`.
+`POST /api/save-review`, `POST /api/regenerate-review` and `POST /api/mark-posted` accept an optional `orderId` alongside the product `asin`. Pass the order number to apply the change to that purchase only. Older callers that omit `orderId` use the most recent matching order.
+
+### Local resources
+
+`GET /assets/<file>` serves cached product images from `Orders/assets/`. The dashboard styles, scripts and artwork are bundled under `/ui/`. Fonts come from `/fonts/` and icons from `/favicon.ico` and `/icons/`. These resources work without a CDN.

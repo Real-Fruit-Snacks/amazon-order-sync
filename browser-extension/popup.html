@@ -1,40 +1,69 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="color-scheme" content="dark">
-    <link rel="stylesheet" href="popup.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Amazon Order Sync</title>
+  <link rel="icon" href="icon-32.png" sizes="32x32">
+  <link rel="stylesheet" href="rfs.css">
+  <link rel="stylesheet" href="rfs-components.css">
+  <link rel="stylesheet" href="popup.css">
+  <script src="rfs-motion.js" defer></script>
+  <script src="popup.js" defer></script>
 </head>
 <body>
-    <div class="container">
-        <header>
-            <div class="header-top">
-                <div class="brand-lockup">
-                    <img src="icon-48.png" width="24" height="24" class="brand-mark" alt="">
-                    <h1>Amazon Order Sync <span id="ver" class="ver"></span></h1>
-                </div>
-                <div class="status-badge" id="statusBadge">Idle</div>
-            </div>
-            <div id="lastSync" class="last-sync" hidden></div>
-            <p class="subtitle">Writes your orders to the notes folder on this computer</p>
-        </header>
-
-        <div class="action-buttons">
-            <button id="syncBtn" class="btn primary">Sync Current Page</button>
-            <button id="autoSyncBtn" class="btn secondary">Auto-Sync All Pages</button>
-            <button id="stopSyncBtn" class="btn danger hidden">Stop Sync</button>
-        </div>
-
-        <div class="log-container">
-            <div class="log-header">
-                <span>Activity Log</span>
-                <button id="copyLogBtn" class="btn secondary">Copy Log</button>
-            </div>
-            <div id="logOutput" class="log-output">
-                <!-- Logs injected here -->
-            </div>
-        </div>
-    </div>
-    <script src="popup.js"></script>
+  <header>
+    <img src="icon-48.png" width="36" height="36" alt="">
+    <h1>Amazon Order Sync</h1>
+    <button id="theme" class="icon-button" type="button" aria-label="Switch to light theme">
+      <svg class="rfs-icon" aria-hidden="true"><use href="rfs-icons.svg#rfs-i-sun"></use></svg>
+      <svg class="rfs-icon" aria-hidden="true"><use href="rfs-icons.svg#rfs-i-moon"></use></svg>
+    </button>
+  </header>
+  <main>
+    <section class="archive" aria-labelledby="archiveTitle">
+      <div class="label" id="archiveTitle">Local archive</div>
+      <strong id="count">Connecting…</strong>
+      <div id="lastSync"></div>
+    </section>
+    <section class="controls" aria-label="Order sync">
+      <div class="row">
+        <h2>Order history</h2>
+        <span id="statusBadge" role="status">Checking</span>
+      </div>
+      <p id="hint">Checking the open tab and the local app…</p>
+      <progress hidden id="busy" class="rfs-progress" aria-label="Sync in progress"></progress>
+      <div class="buttons">
+        <button id="syncBtn" class="primary" type="button" hidden>
+          <svg class="rfs-icon" aria-hidden="true"><use href="rfs-icons.svg#rfs-i-refresh"></use></svg>
+          Sync current page
+        </button>
+        <button id="autoSyncBtn" type="button" hidden>Sync all pages</button>
+        <button id="stopSyncBtn" type="button" hidden>Stop sync</button>
+        <button id="retry" type="button" hidden>
+          <svg class="rfs-icon" aria-hidden="true"><use href="rfs-icons.svg#rfs-i-refresh"></use></svg>
+          Check again
+        </button>
+      </div>
+    </section>
+    <section id="activity" aria-labelledby="logTitle" hidden>
+      <div class="row">
+        <h2 id="logTitle">Activity</h2>
+        <button id="copyLogBtn" type="button">
+          <svg class="rfs-icon" aria-hidden="true"><use href="rfs-icons.svg#rfs-i-copy"></use></svg>
+          <span aria-live="polite">Copy log</span>
+        </button>
+      </div>
+      <div id="logOutput" role="log" aria-label="Recent activity" tabindex="0"></div>
+    </section>
+  </main>
+  <footer>
+    <a id="dashboard" target="_blank" rel="noopener noreferrer" href="http://127.0.0.1:27483/">
+      Open dashboard
+      <svg class="rfs-icon" aria-hidden="true"><use href="rfs-icons.svg#rfs-i-arrow-up-right"></use></svg>
+    </a>
+    <span id="ver"></span>
+  </footer>
 </body>
 </html>

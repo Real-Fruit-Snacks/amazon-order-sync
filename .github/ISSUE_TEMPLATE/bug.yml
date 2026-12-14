@@ -1,19 +1,19 @@
 name: Bug
-description: Something is wrong or broken
+description: Report an issue with the app, notes or extension
 body:
   - type: textarea
     id: what
     attributes:
       label: What happened
-      description: What you did, what you saw, and what you expected. Paste the relevant lines from the dashboard's SYNC tab log or server.log, with order numbers and names removed.
+      description: Give the steps, what you expected and what happened. Use fictional orders. Remove names, order IDs, paths and keys from any logs.
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Version
-      description: Shown next to the title in the dashboard and the extension popup
-      placeholder: "v3.0.3"
+      description: Check the dashboard footer and the version in your browser’s extensions manager.
+      placeholder: "v3.1.0"
     validations:
       required: true
   - type: input

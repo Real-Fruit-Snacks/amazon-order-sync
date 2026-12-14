@@ -22,23 +22,36 @@ mod winproc;
 
 use std::sync::{Arc, Mutex};
 
-const HELP: &str = "amazon-order-sync — syncs your Amazon orders into local Markdown notes
+const HELP: &str = "Amazon Order Sync
+Save Amazon orders as local Markdown notes
 
-Usage:
-  amazon-order-sync                 Windows: the tray app (starts the server). Elsewhere: same as serve.
-  amazon-order-sync serve           Run the server in the foreground on 127.0.0.1.
-  amazon-order-sync --setup-headless
-                                    Open the browser window to log in to Amazon for headless sync.
-  amazon-order-sync config          Print the config path, notes folder and port in use.
-  amazon-order-sync --version       Print the version.
+Usage
+  amazon-order-sync [command]
 
-Config: AMAZON_SYNC_CONFIG, or the default config.json location
-(%APPDATA%\\amazon-order-sync on Windows, $XDG_CONFIG_HOME/amazon-order-sync elsewhere).";
+Commands
+  serve       Run the local dashboard in this terminal
+  config      Print the settings file, order folder and port
+  setup       Open a browser to sign in for background sync
+  --version   Print the installed version
+  --help      Show this guide
+
+With no command, Windows opens the tray app. Linux starts the server.
+To select a different config.json, set AMAZON_SYNC_CONFIG.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
 
+    let usage_error = args.len() > 1
+        || args.first().is_some_and(|arg| {
+            !matches!(arg.as_str(), "serve" | "--serve" | "setup" | "--setup-headless" | "config" | "--version" | "-V" | "--help" | "-h")
+                && !(cfg!(windows) && arg == "--autostart")
+        });
+    if usage_error {
+        attach_console();
+        eprintln!("[x] Expected one command. Run amazon-order-sync --help for usage.");
+        std::process::exit(2);
+    }
     if has("--version") || has("-V") {
         attach_console();
         println!("{}", http::VERSION);
@@ -64,7 +77,7 @@ fn main() {
                 return;
             }
             Err(e) => {
-                eprintln!("Failed to read the config: {}", e);
+                eprintln!("[x] Could not read the configuration. {}", e);
                 std::process::exit(1);
             }
         }
@@ -125,7 +138,7 @@ pub fn serve_foreground() -> i32 {
         Err(e) => {
             elog!("{}", e);
             if let daemon::StartError::PortInUse(_) | daemon::StartError::Bind(_) = e {
-                store::notify("Failed to start Amazon Sync Server. Port might be in use.");
+                elog!("Amazon Order Sync could not bind the port. Check for a running copy.");
             }
             return 1;
         }

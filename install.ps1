@@ -1,103 +1,129 @@
 ﻿<#
 .SYNOPSIS
-  Amazon Order Sync - Windows installer / upgrader.
-
+  Install Amazon Order Sync from the expanded Windows release.
 .DESCRIPTION
-  Run from the folder the release zip was expanded into (the one containing
-  AmazonOrderSync.exe and browser-extension\). AmazonOrderSync.exe is the
-  whole app, the tray and the server in one program, so nothing else is
-  needed and nothing is downloaded. It:
-    1. Creates %APPDATA%\amazon-order-sync\config.json on first run
-       (never overwrites an existing config).
-    2. Registers the tray app to start with Windows (HKCU Run key).
-    3. Starts the tray app and waits for the server to answer.
-
-  Idempotent - rerun after expanding a newer release over the same folder. Use -Uninstall to remove
-  the Run entry and stop the tray (notes, config and browser profile are kept).
-
+  The folder containing this script is the installation. Keep it in place.
+  Run again to upgrade without replacing an existing configuration or notes.
+  -Uninstall stops this copy and removes its own startup entry and shortcut.
 .PARAMETER NotesPath
-  Where the Markdown notes go. Only used when creating a NEW config.
-
+  Folder for new Markdown notes. Only used for a new configuration.
 .PARAMETER NoAutostart
-  Skip the start-with-Windows registration.
+  Skip start-with-Windows registration.
+.PARAMETER NoShortcut
+  Skip creating the desktop shortcut.
 #>
 [CmdletBinding()]
 param(
     [string]$NotesPath = (Join-Path $env:USERPROFILE 'AmazonOrders'),
     [switch]$NoAutostart,
+    [switch]$NoShortcut,
     [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
-$AppName   = 'amazon-order-sync'
-$Root      = $PSScriptRoot
-$Exe       = Join-Path $Root 'AmazonOrderSync.exe'
+$AppName = 'amazon-order-sync'
+$Root = $PSScriptRoot
+$Exe = Join-Path $Root 'AmazonOrderSync.exe'
 $ConfigDir = Join-Path $env:APPDATA $AppName
-$Config    = Join-Path $ConfigDir 'config.json'
-$RunKey    = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$RunValue  = 'AmazonOrderSync'
+$Config = Join-Path $ConfigDir 'config.json'
+$RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$RunValue = 'AmazonOrderSync'
+$Startup = '"{0}" --autostart' -f $Exe
 
 function Get-ConfiguredPort {
-    if (Test-Path $Config) {
-        $c = Get-Content $Config -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($c.port) { return [int]$c.port }
+    if (Test-Path -LiteralPath $Config) {
+        $settings = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($settings.port) { return [int]$settings.port }
     }
     return 27483
 }
 
-function Stop-Tray {
-    # Always ask a running server to shut down, tray or not: an orphan left by
-    # a crashed tray would otherwise be adopted and keep serving old code.
+function Get-AppHealth([int]$Port) {
     try {
-        Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$(Get-ConfiguredPort)/api/shutdown" -TimeoutSec 3 | Out-Null
-        Write-Host "Asked the running server to stop."
-        Start-Sleep -Seconds 1
-    } catch { }
-    $procs = Get-Process -Name 'AmazonOrderSync' -ErrorAction SilentlyContinue
-    if ($procs) {
-        Write-Host "Stopping running tray app..."
-        $procs | Stop-Process -Force -ErrorAction SilentlyContinue
-        # Wait until the processes are really gone (file handles released).
-        foreach ($p in $procs) { try { $p.WaitForExit(10000) | Out-Null } catch { } }
-        Start-Sleep -Milliseconds 500
+        $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
+        if ($health.ok -and $health.pid -and $health.port -eq $Port -and $health.version -and $health.notesPath) {
+            return $health
+        }
+    } catch { return $null }
+}
+
+function Stop-Tray([int]$Port) {
+    # Only stop processes from this installation. Another release may be
+    # running in a different folder, or using the same port for another user.
+    $copies = @(Get-Process -Name AmazonOrderSync -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $Exe })
+    $health = Get-AppHealth $Port
+    if ($health -and $health.pid -notin $copies.Id) {
+        if ($Uninstall) { return }
+        throw '[x] Another copy is running. Quit it from its tray menu before installing.'
+    }
+    if ($health) {
+        if ($health.headlessRunning) { throw '[!] Finish or stop the active sync before continuing.' }
+        Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/api/shutdown" -TimeoutSec 5 | Out-Null
+        Start-Sleep -Milliseconds 800
+    }
+    foreach ($copy in $copies) {
+        if (-not $copy.HasExited) {
+            # The tray stays open after the local server finishes its shutdown.
+            Stop-Process -InputObject $copy -ErrorAction Stop
+            if (-not $copy.WaitForExit(10000)) { throw '[x] Quit Amazon Order Sync and try again.' }
+        }
     }
 }
 
-# Open a file for writing, retrying while a dying process still holds it.
-function Open-ForWrite([string]$Path) {
-    for ($i = 0; $i -lt 20; $i++) {
-        try { return [System.IO.File]::Create($Path) }
-        catch [System.IO.IOException] { Start-Sleep -Milliseconds 500 }
+function Set-AppShortcut {
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    if (-not $desktop) { return }
+    $link = Join-Path $desktop 'Amazon Order Sync.lnk'
+    $exists = Test-Path -LiteralPath $link
+    if ($Uninstall -and -not $exists) { return }
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($link)
+    if ($exists -and $shortcut.TargetPath -ne $Exe) {
+        Write-Host '[i] Kept a desktop shortcut that points to another installation.'
+        return
     }
-    throw "Could not write $Path - is AmazonOrderSync.exe still running? Quit it from the tray and rerun."
+    if ($Uninstall) {
+        Remove-Item -LiteralPath $link
+        return
+    }
+    $shortcut.TargetPath = $Exe
+    $shortcut.WorkingDirectory = $Root
+    $shortcut.IconLocation = "$Exe,0"
+    $shortcut.Description = 'Open Amazon Order Sync and the local dashboard'
+    $shortcut.Save()
+    Write-Host "[ok] Desktop shortcut saved to $link"
 }
 
+$port = Get-ConfiguredPort
 if ($Uninstall) {
-    Stop-Tray
-    Remove-ItemProperty -Path $RunKey -Name $RunValue -ErrorAction SilentlyContinue
-    Write-Host "Removed the start-with-Windows entry."
-    Write-Host "Left untouched: $Config, your notes, and $env:LOCALAPPDATA\$AppName (browser login profile, logs)."
-    Write-Host "Delete this folder ($Root) yourself if you want the app gone."
+    Stop-Tray $port
+    $registered = (Get-ItemProperty -LiteralPath $RunKey -Name $RunValue -ErrorAction SilentlyContinue).$RunValue
+    if ($registered -eq $Startup) { Remove-ItemProperty -LiteralPath $RunKey -Name $RunValue }
+    if (-not $NoShortcut) { Set-AppShortcut }
+    Write-Host '[ok] Removed startup integration for this installation.'
+    Write-Host "[i] Kept your notes, $Config and the browser profile."
+    Write-Host "[i] The program files remain in $Root."
     exit 0
 }
 
-# --- 0. sanity ---------------------------------------------------------------
-foreach ($p in @($Exe, (Join-Path $Root 'browser-extension\manifest.json'))) {
-    if (-not (Test-Path $p)) { throw "Missing $p - run install.ps1 from the folder the release zip was expanded into." }
-}
-# 2.3.0 and older shipped node\ and server\ next to the exe; nothing uses them now.
-foreach ($old in @('node\node.exe', 'server\server.js')) {
-    $leftover = Join-Path $Root $old
-    if (Test-Path $leftover) {
-        Write-Host "Note: $(Split-Path $leftover) is left over from an older version and is no longer used; you can delete it."
+foreach ($file in @($Exe, (Join-Path $Root 'browser-extension\manifest.json'))) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        throw "[x] Missing $file. Expand the full Windows ZIP before installing."
     }
 }
+$version = (Get-Item -LiteralPath $Exe).VersionInfo.ProductVersion
+$extension = Get-Content -LiteralPath (Join-Path $Root 'browser-extension\manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not $version -or $version -ne $extension.version) {
+    throw '[x] The program and extension versions differ. Expand the ZIP into a fresh folder.'
+}
+Write-Host "[i] Amazon Order Sync $version"
+Stop-Tray $port
 
-# --- 1. config -----------------------------------------------------------------
-if (-not (Test-Path $Config)) {
+if (-not (Test-Path -LiteralPath $Config)) {
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
     $NotesPath = [System.IO.Path]::GetFullPath($NotesPath)
-    @{
+    $defaults = [ordered]@{
         notesPath             = $NotesPath
         geminiApiKey          = ''
         port                  = 27483
@@ -106,59 +132,34 @@ if (-not (Test-Path $Config)) {
         autoSyncIntervalHours = 24
         browserPath           = ''
         notificationsEnabled  = $true
-    } | ConvertTo-Json | ForEach-Object { [System.IO.File]::WriteAllText($Config, $_ + "`r`n", (New-Object System.Text.UTF8Encoding $false)) }
-    Write-Host "Created $Config (notes -> $NotesPath)"
+    } | ConvertTo-Json
+    [System.IO.File]::WriteAllText($Config, $defaults + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "[ok] Created $Config"
 } else {
-    Write-Host "Config exists: $Config (left as is)"
+    Write-Host "[i] Using existing settings in $Config"
 }
 
-# --- 2. autostart --------------------------------------------------------------
-if (-not $NoAutostart) {
-    # Never New-Item -Force here: on an existing registry key that recreates
-    # it and deletes every other startup entry. The Run key always exists.
-    if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey | Out-Null }
-    Set-ItemProperty -Path $RunKey -Name $RunValue -Value "`"$Exe`" --autostart"
-    Write-Host "Registered to start with Windows."
-}
-
-# --- 2b. desktop shortcut (created by Windows itself, so it is always valid) ----
-try {
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    $lnk = Join-Path $desktop 'Amazon Order Sync.lnk'
-    $wsh = New-Object -ComObject WScript.Shell
-    $sc = $wsh.CreateShortcut($lnk)
-    $sc.TargetPath = $Exe
-    $sc.WorkingDirectory = $Root
-    $sc.IconLocation = "$Exe,0"
-    $sc.Description = 'Amazon Order Sync tray app'
-    $sc.Save()
-    Write-Host "Desktop shortcut: $lnk"
-} catch { Write-Host "Could not create the desktop shortcut: $($_.Exception.Message)" -ForegroundColor Yellow }
-
-# --- 3. (re)start the tray ------------------------------------------------------
-Stop-Tray
-Write-Host "Starting tray app..."
-Start-Process -FilePath $Exe -WorkingDirectory $Root
-
-$port = Get-ConfiguredPort
-$ok = $false
+$tray = Start-Process -FilePath $Exe -WorkingDirectory $Root -WindowStyle Hidden -PassThru
 for ($i = 0; $i -lt 30; $i++) {
-    try {
-        $h = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 2
-        if ($h.ok) { $ok = $true; break }
-    } catch { Start-Sleep -Milliseconds 500 }
+    $health = Get-AppHealth $port
+    if ($health -and $health.version -eq $version -and $health.pid -eq $tray.Id) { break }
+    if ($tray.HasExited) { break }
+    Start-Sleep -Milliseconds 500
+}
+if (-not $health -or $health.version -ne $version -or $health.pid -ne $tray.Id) {
+    throw "[x] The app did not start on port $port. Check $env:LOCALAPPDATA\$AppName\tray.log and server.log."
 }
 
-Write-Host ""
-if ($ok) {
-    Write-Host "Server status: running (v$($h.version))" -ForegroundColor Green
-    Write-Host "Dashboard:     http://127.0.0.1:$port/"
-    Write-Host "Notes path:    $($h.notesPath)"
-    Write-Host "Browser found: $($h.browserFound)"
-} else {
-    Write-Host "Server did not answer within 15 s. Check $env:LOCALAPPDATA\$AppName\server.log and tray.log." -ForegroundColor Yellow
+if (-not $NoAutostart) {
+    # Creating an existing Run key with -Force would remove unrelated entries.
+    if (-not (Test-Path -LiteralPath $RunKey)) { New-Item -Path $RunKey | Out-Null }
+    Set-ItemProperty -LiteralPath $RunKey -Name $RunValue -Value $Startup
+    Write-Host '[ok] Amazon Order Sync will start with Windows.'
 }
-Write-Host "Config:        $Config"
-Write-Host ""
-Write-Host "Next: load the extension in Brave -> brave://extensions -> Developer mode -> Load unpacked ->"
-Write-Host "      $(Join-Path $Root 'browser-extension')"
+if (-not $NoShortcut) {
+    try { Set-AppShortcut } catch { Write-Host "[!] Could not update your desktop shortcut. $($_.Exception.Message)" }
+}
+Write-Host "[ok] Dashboard running at http://127.0.0.1:$port/"
+Write-Host "[i] Orders are saved in $($health.notesPath)"
+Write-Host '[i] Open Extensions in your browser, enable Developer mode and choose Load unpacked.'
+Write-Host "[i] Select $(Join-Path $Root 'browser-extension')"

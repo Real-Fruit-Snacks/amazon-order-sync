@@ -1,5 +1,5 @@
-//! The Windows tray app: one icon with the menu the C# tray had, the server
-//! running in this same process, and the server's notifications shown as
+//! The Windows tray app hosts the local dashboard and the order server
+//! in the same process. Sync results appear as native
 //! Windows notifications. If something else already answers on the port
 //! (an older install), the tray drives that server over HTTP instead.
 
@@ -21,15 +21,15 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_LARGE_ICON, NIIF_USER,
+    NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "AmazonOrderSync";
 const REVIEWS_URL: &str = "https://www.amazon.com/review/review-your-purchases/";
-const APP_ICON: &[u8] = include_bytes!("../tray/app.ico");
+const APP_ICON_ID: usize = 1; // Same icon group Explorer uses (tray/app.rc).
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_UI: u32 = WM_APP + 2;
@@ -42,6 +42,8 @@ const ID_REVIEWS: usize = 10;
 const ID_DASHBOARD: usize = 11;
 const ID_SYNC: usize = 12;
 const ID_SETUP: usize = 13;
+const ID_DRAFTS: usize = 14;
+const ID_CONTROLS: usize = 15;
 const ID_NOTES: usize = 20;
 const ID_CONFIG: usize = 21;
 const ID_LOG: usize = 22;
@@ -55,9 +57,14 @@ fn w(s: &str) -> Vec<u16> {
 }
 
 fn copy_w(dst: &mut [u16], s: &str) {
-    let v: Vec<u16> = s.encode_utf16().take(dst.len() - 1).collect();
-    dst[..v.len()].copy_from_slice(&v);
-    dst[v.len()] = 0;
+    let mut used = 0;
+    for ch in s.chars() {
+        if used + ch.len_utf16() >= dst.len() {
+            break;
+        }
+        used += ch.encode_utf16(&mut dst[used..]).len();
+    }
+    dst[used] = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +104,7 @@ fn tlog(line: &str) {
 struct Settings {
     port: u16,
     notes_path: PathBuf,
+    notifications: bool,
 }
 
 fn default_notes() -> PathBuf {
@@ -105,12 +113,13 @@ fn default_notes() -> PathBuf {
 
 fn load_settings() -> Settings {
     let path = config::config_path_from_env();
-    let mut s = Settings { port: config::DEFAULT_PORT, notes_path: default_notes() };
+    let mut s = Settings { port: config::DEFAULT_PORT, notes_path: default_notes(), notifications: true };
     let Ok(bytes) = std::fs::read(&path) else { return s };
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     match js::json_parse(text) {
         Some(v) => {
+            s.notifications = v.get("notificationsEnabled") != Some(&Value::Bool(false));
             if let Some(p) = js::json_is_int(v.get("port")).filter(|p| *p > 0 && *p < 65536) {
                 s.port = p as u16;
             }
@@ -321,7 +330,7 @@ fn set_status(t: &mut Tray, menu_text: &str, tooltip: &str) {
 }
 
 fn show_toast(t: &Tray, title: &str, body: &str, kind: Kind) {
-    if t.quitting {
+    if t.quitting || (!t.settings.notifications && kind == Kind::Info) {
         return;
     }
     let mut n = nid(t);
@@ -329,7 +338,10 @@ fn show_toast(t: &Tray, title: &str, body: &str, kind: Kind) {
     copy_w(&mut n.szInfoTitle, title);
     copy_w(&mut n.szInfo, if body.trim().is_empty() { " " } else { body });
     n.dwInfoFlags = match kind {
-        Kind::Info => NIIF_INFO,
+        Kind::Info => {
+            n.hBalloonIcon = load_icon(SM_CXICON);
+            NIIF_USER | NIIF_LARGE_ICON
+        }
         Kind::Warning => NIIF_WARNING,
         Kind::Error => NIIF_ERROR,
     };
@@ -340,44 +352,18 @@ fn show_toast(t: &Tray, title: &str, body: &str, kind: Kind) {
     }
 }
 
-fn load_icon() -> HICON {
-    // An .ico file: pick the entry closest to the small-icon size.
-    let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
-    let d = APP_ICON;
-    if d.len() >= 6 {
-        let count = u16::from_le_bytes([d[4], d[5]]) as usize;
-        let mut best: Option<(u32, usize, usize)> = None;
-        for i in 0..count {
-            let e = 6 + i * 16;
-            if e + 16 > d.len() {
-                break;
-            }
-            let wdt = if d[e] == 0 { 256 } else { d[e] as u32 };
-            let size = u32::from_le_bytes([d[e + 8], d[e + 9], d[e + 10], d[e + 11]]) as usize;
-            let off = u32::from_le_bytes([d[e + 12], d[e + 13], d[e + 14], d[e + 15]]) as usize;
-            let score = if wdt >= want { wdt - want } else { 1000 + want - wdt };
-            if off + size <= d.len() && best.map(|b| score < b.0).unwrap_or(true) {
-                best = Some((score, off, size));
-            }
+// Use the embedded multi-size icon group for the taskbar and notifications.
+// LR_SHARED returns a module-lifetime handle managed by Windows.
+fn load_icon(metric: SYSTEM_METRICS_INDEX) -> HICON {
+    unsafe {
+        let size = GetSystemMetrics(metric).max(16);
+        let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), APP_ICON_ID as *const u16, IMAGE_ICON, size, size, LR_SHARED);
+        if icon.is_null() {
+            tlog("Could not load the product icon from the executable");
+            return LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
         }
-        if let Some((_, off, size)) = best {
-            let h = unsafe {
-                CreateIconFromResourceEx(
-                    d[off..off + size].as_ptr(),
-                    size as u32,
-                    1,
-                    0x0003_0000,
-                    want as i32,
-                    want as i32,
-                    LR_DEFAULTCOLOR,
-                )
-            };
-            if !h.is_null() {
-                return h;
-            }
-        }
+        icon
     }
-    unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) }
 }
 
 // ---------------------------------------------------------------------------
@@ -420,8 +406,8 @@ fn open_reviews() {
     safe("open the browser", shell_open(REVIEWS_URL, None));
 }
 
-fn open_dashboard() {
-    safe("open the browser", shell_open(&format!("http://127.0.0.1:{}/", port()), None));
+fn open_dashboard(view: &str) {
+    safe("open the dashboard", shell_open(&format!("http://127.0.0.1:{}/#/{}", port(), view), None));
 }
 
 fn open_folder(p: &Path) {
@@ -516,17 +502,19 @@ fn sync_now() {
         };
         if !h.browser_found {
             toast(
-                "No browser for headless sync",
-                "Install Brave/Chrome/Edge or set browserPath in config.json. You can still sync from the extension popup.",
+                "No browser for background sync",
+                "Choose a supported browser in config.json, or run a sync from the extension.",
                 Kind::Warning,
             );
             return;
         }
-        toast("Sync started", "Headless sync is running in the background.", Kind::Info);
+        toast("Starting sync", "Check the local dashboard for progress.", Kind::Info);
         let (status, body) = post(p, "/api/sync-now", true);
         if status == 409 {
-            toast("Sync already running", &error_from_body(&body, "Another sync or the setup window is active."), Kind::Info);
-        } else if status != 200 && status != 0 {
+            toast("Sync unavailable", &error_from_body(&body, "Another sync or the setup window is active."), Kind::Warning);
+        } else if status == 0 {
+            toast("Connection lost", "Check the dashboard before starting another sync.", Kind::Warning);
+        } else if status != 200 {
             toast("Sync failed", &error_from_body(&body, &format!("HTTP {}", status)), Kind::Error);
         }
     });
@@ -553,7 +541,10 @@ fn start_server(initial: bool) {
     if STARTING.swap(true, Ordering::SeqCst) {
         return;
     }
-    with_tray(|t| set_status(t, "Starting server…", "Amazon Order Sync — starting"));
+    with_tray(|t| {
+        t.sync_enabled = false;
+        set_status(t, "Starting server…", "Amazon Order Sync — starting");
+    });
     std::thread::spawn(move || {
         let notes = with_tray(|t| t.settings.notes_path.clone()).unwrap_or_else(default_notes);
         ensure_default_config(&notes);
@@ -574,6 +565,7 @@ fn start_server(initial: bool) {
                 if let Some(r) = r {
                     r.stop();
                 }
+                send_ui(UiMsg::SyncEnabled(false));
                 send_ui(UiMsg::Status("Server stopped".into(), "Amazon Order Sync — server stopped".into()));
             });
             match daemon::start(on_shutdown) {
@@ -640,6 +632,7 @@ fn tick() {
                     t.adopted && t.down_ticks >= 3 && !t.busy
                 })
                 .unwrap_or(false);
+                send_ui(UiMsg::SyncEnabled(false));
                 send_ui(UiMsg::Status("Server not responding".into(), "Amazon Order Sync — not responding".into()));
                 if restart_now {
                     // The adopted server went away: take over.
@@ -649,9 +642,10 @@ fn tick() {
             }
             Some(h) => {
                 with_tray(|t| t.down_ticks = 0);
-                let state = if h.headless_running { "syncing…" } else { "idle" };
+                let state = if h.headless_running { "Sync in progress" } else { "Ready" };
+                let version = if h.version == crate::http::VERSION { String::new() } else { format!(" · Server v{}", h.version) };
                 send_ui(UiMsg::Status(
-                    format!("Running v{} · {}{}", h.version, state, if h.browser_found { "" } else { " · no browser" }),
+                    format!("{}{}{}", state, version, if h.browser_found { "" } else { " · No browser found" }),
                     format!("Amazon Order Sync — {}", state),
                 ));
                 send_ui(UiMsg::SyncEnabled(!h.headless_running));
@@ -705,7 +699,7 @@ fn quit(hwnd: HWND) {
 // ---------------------------------------------------------------------------
 
 fn show_menu(hwnd: HWND) {
-    let (status, sync_enabled) = with_tray(|t| (t.status.clone(), t.sync_enabled)).unwrap_or_default();
+    let (status, sync_enabled) = with_tray(|t| (t.status.clone(), t.sync_enabled && !t.busy && !t.quitting)).unwrap_or_default();
     unsafe {
         let m = CreatePopupMenu();
         let add = |id: usize, text: &str, flags: u32| {
@@ -718,19 +712,22 @@ fn show_menu(hwnd: HWND) {
         add(1, &format!("Amazon Order Sync v{}", crate::http::VERSION), MF_GRAYED);
         add(2, &status, MF_GRAYED);
         sep();
-        add(ID_REVIEWS, "Review your purchases on Amazon", 0);
-        add(ID_DASHBOARD, "Open dashboard", 0);
-        add(ID_SYNC, "Sync now", if sync_enabled { 0 } else { MF_GRAYED });
-        add(ID_SETUP, "Set up Amazon login…", 0);
+        add(ID_DASHBOARD, "Open &dashboard", 0);
+        add(ID_NOTES, "Open &notes folder", 0);
+        add(ID_DRAFTS, "Review dr&afts", 0);
+        add(ID_REVIEWS, "&Review purchases on Amazon", 0);
         sep();
-        add(ID_NOTES, "Open notes folder", 0);
-        add(ID_CONFIG, "Edit config.json", 0);
-        add(ID_LOG, "View server log", 0);
-        add(ID_EXTENSION, "Open browser-extension folder (load in Brave)", 0);
+        add(ID_SYNC, "&Sync now", if sync_enabled { 0 } else { MF_GRAYED });
+        add(ID_CONTROLS, "Sync &controls and history", 0);
+        add(ID_SETUP, "Set up Amazon &login…", 0);
+        add(ID_EXTENSION, "Open &extension folder", 0);
         sep();
-        add(ID_STARTUP, "Start with Windows", if startup_enabled() { MF_CHECKED } else { 0 });
-        add(ID_RESTART, "Restart server", 0);
-        add(ID_QUIT, "Quit (stops the server)", 0);
+        add(ID_CONFIG, "Edit con&fig.json…", 0);
+        add(ID_LOG, "&View server log", 0);
+        add(ID_STARTUP, "Start with &Windows", if startup_enabled() { MF_CHECKED } else { 0 });
+        sep();
+        add(ID_RESTART, "Res&tart server", 0);
+        add(ID_QUIT, "&Quit and stop server", 0);
         SetMenuDefaultItem(m, ID_REVIEWS as u32, 0);
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
@@ -747,7 +744,9 @@ fn show_menu(hwnd: HWND) {
 fn command(hwnd: HWND, id: usize) {
     match id {
         ID_REVIEWS => open_reviews(),
-        ID_DASHBOARD => open_dashboard(),
+        ID_DASHBOARD => open_dashboard("overview"),
+        ID_DRAFTS => open_dashboard("review"),
+        ID_CONTROLS => open_dashboard("sync"),
         ID_SYNC => sync_now(),
         ID_SETUP => setup_login(),
         ID_NOTES => open_folder(&with_tray(|t| t.settings.notes_path.clone()).unwrap_or_else(default_notes)),
@@ -786,13 +785,13 @@ fn drain_inbox() {
                     with_tray(|t| t.down_ticks = 0);
                     let h = health(p);
                     if initial {
-                        toast("Amazon Order Sync", &format!("Running — dashboard at http://127.0.0.1:{}/", p), Kind::Info);
+                        toast("Amazon Order Sync is ready", "Select this notification to open your local order archive.", Kind::Info);
                     }
                     if let Some(h) = h {
                         if !h.browser_found {
                             toast(
                                 "No browser found for auto-sync",
-                                "Install Brave/Chrome/Edge or set \"browserPath\" in config.json.",
+                                "Choose a supported browser in config.json, or sync from the extension.",
                                 Kind::Warning,
                             );
                         }
@@ -820,10 +819,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let event = (lparam as u32) & 0xffff;
             match event {
                 WM_CONTEXTMENU | WM_RBUTTONUP => show_menu(hwnd),
-                WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK => open_reviews(),
-                NIN_SELECT | NIN_KEYSELECT => {}
+                WM_LBUTTONDBLCLK => open_reviews(),
+                NIN_BALLOONUSERCLICK | NIN_KEYSELECT => open_dashboard("overview"),
+                NIN_SELECT => {}
                 _ => {}
             }
+            0
+        }
+        WM_DPICHANGED | WM_DISPLAYCHANGE => {
+            with_tray(|t| {
+                t.icon = load_icon(SM_CXSMICON);
+                let mut n = nid(t);
+                n.uFlags = NIF_ICON;
+                n.hIcon = t.icon;
+                Shell_NotifyIconW(NIM_MODIFY, &n);
+            });
             0
         }
         WM_UI => {
@@ -878,7 +888,7 @@ pub fn run(args: &[String]) -> i32 {
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: hinst,
-            hIcon: std::ptr::null_mut(),
+            hIcon: load_icon(SM_CXICON),
             hCursor: std::ptr::null_mut(),
             hbrBackground: std::ptr::null_mut(),
             lpszMenuName: std::ptr::null(),
@@ -914,12 +924,12 @@ pub fn run(args: &[String]) -> i32 {
             running: None,
             adopted: false,
             status: "Starting…".into(),
-            sync_enabled: true,
+            sync_enabled: false,
             busy: false,
             quitting: false,
             down_ticks: 0,
             notify_cursor: -1,
-            icon: load_icon(),
+            icon: load_icon(SM_CXSMICON),
         };
         add_icon(&tray, "Amazon Order Sync — starting");
         *TRAY.lock().unwrap() = Some(tray);

@@ -7,7 +7,7 @@
 // (product images come from a throwaway image server on 127.0.0.1), posts the orders, and copies
 // the notes it wrote to docs/samples/. Then it writes the project page's slips and notes between
 // the <!-- samples:begin --> and <!-- samples:end --> markers in docs/index.html, so the page
-// shows the same text. tools/make-slip.py draws the README picture from the same files.
+// shows the same text. tools/make-slip.py draws the usage guide illustration from the same files.
 //
 //   node tools/make-samples.mjs
 //
@@ -31,9 +31,6 @@ const SERVER = process.env.AOS_SERVER_BIN || ['release', 'debug']
 if (!SERVER) throw new Error('Build the server first (cargo build --release), or set AOS_SERVER_BIN.');
 const OUT = path.join(ROOT, 'docs', 'samples');
 const PAGE = path.join(ROOT, 'docs', 'index.html');
-
-// A valid 1x1 JPEG: the server only checks the Content-Type and the size.
-const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
 
 const SAMPLES_DOC = path.join(ROOT, 'docs', 'USAGE.md');
 
@@ -67,9 +64,21 @@ async function walk(dir) {
 const { orders } = JSON.parse(await fs.readFile(path.join(ROOT, 'tools', 'samples.json'), 'utf8'));
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'aos-samples-'));
 const notes = path.join(tmp, 'AmazonOrders');
+// The illustrations are fixtures as well as the images linked from the public notes.
+const assets = new Map();
+for (const { items } of orders) {
+    for (const { asin } of items) {
+        if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error('Invalid sample ASIN');
+        const key = `${asin}.png`;
+        assets.set(key, await fs.readFile(path.join(OUT, 'Orders', 'assets', key)));
+    }
+}
 const images = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': JPEG.length });
-    res.end(JPEG);
+    const file = req.url.match(/^\/images\/I\/([A-Z0-9]{10}\.png)$/)?.[1];
+    const image = assets.get(file);
+    if (!image) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': image.length });
+    res.end(image);
 });
 await new Promise((ok) => images.listen(0, '127.0.0.1', ok));
 const imageBase = `http://127.0.0.1:${images.address().port}/images/I`;
@@ -99,8 +108,12 @@ try {
     await fetch(`${base}/api/shutdown`, { method: 'POST' }).catch(() => {});
     await Promise.race([exited, new Promise((ok) => setTimeout(ok, 5000))]);
 
-    // Keep the notes; list every file the server wrote (the 1x1 images stay behind).
-    await fs.rm(OUT, { recursive: true, force: true });
+    // Verify the server saved every expected thumbnail byte for byte. Keep
+    // the input illustrations in place while refreshing the Markdown files.
+    for (const [name, bytes] of assets) {
+        const cached = await fs.readFile(path.join(notes, 'Orders', 'assets', name));
+        if (!cached.equals(bytes)) throw new Error(`Unexpected cached image: ${name}`);
+    }
     const written = (await walk(notes)).map((f) => path.relative(notes, f).split(path.sep).join('/'));
     for (const rel of written.filter((f) => f.endsWith('.md'))) {
         await fs.mkdir(path.dirname(path.join(OUT, rel)), { recursive: true });
@@ -109,14 +122,17 @@ try {
     await fs.writeFile(path.join(OUT, 'files.txt'), written.join('\n') + '\n');
     console.log(`wrote docs/samples/ (${written.length} files written by the server)`);
 
-    // The page's slips, notes and file list, and the README's file list and item, between markers.
+    // The page's slips, notes and file list, and the usage guide's file list and item, between markers.
     const md = {};
     for (const rel of written.filter((f) => f.endsWith('.md'))) md[rel] = await fs.readFile(path.join(notes, rel), 'utf8');
     const { render, tree } = await import('./page-samples.mjs');
     const first = orders[0];
     const note0 = md[Object.keys(md).find((k) => k.endsWith(`/Order-${first.order_id}.md`))];
     const posted = first.items.find((it) => it.is_reviewed && it.review_title);
-    const from = note0.indexOf(`### ${posted.name}`), to = note0.indexOf('\n---\n', from) + 5;
+    const itemStart = note0.indexOf(`### ${posted.name}`);
+    const from = note0.indexOf('#### Features', itemStart);
+    const to = note0.indexOf('\n---\n', from) + 5;
+    if (itemStart < 0 || from < 0 || to <= from) throw new Error('Posted review example is missing');
     await fill(PAGE, [['samples', render(orders, md)], ['files', tree(written)]]);
     await fill(SAMPLES_DOC, [
         ['sample-files', '```text\n' + written.map((f) => `~/AmazonOrders/${f}`).join('\n') + '\n```\n'],

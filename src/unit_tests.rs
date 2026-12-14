@@ -252,9 +252,22 @@ fn t02_build_note_derives_assets_path() {
                 "link": "https://www.amazon.com/dp/B0-ABC123", "features": "- feature",
                 "image": "https://m.media-amazon.com/images/I/abc.jpg?_AC_SL1500_" }] }),
         &[],
+        2,
     );
-    assert!(note.contains("![image](assets/B0-ABC123.jpg)"), "{}", note);
+    assert!(note.contains("![image](../../assets/B0-ABC123.jpg)"), "{}", note);
     assert!(note.contains("asin: [\"B0-ABC123\"]"));
+}
+
+#[test]
+fn cached_images_follow_the_note_directory_only() {
+    let payload = order("111-1234567-1234567", json!([{"asin":"B0TEST0001","name":"Lamp"}]));
+    let picture = |url: &str| notes::ItemExtra { image: Some(Value::String(url.into())), ..Default::default() };
+    for (depth, prefix) in [(0, ""), (1, "../"), (2, "../../")] {
+        let note = notes::build_note(&payload, &[picture("assets/B0TEST0001.png")], depth);
+        assert!(note.contains(&format!("![image]({prefix}assets/B0TEST0001.png)")));
+        let remote = notes::build_note(&payload, &[picture("https://example.org/assets/lamp.png")], depth);
+        assert!(remote.contains("![image](https://example.org/assets/lamp.png)"));
+    }
 }
 
 #[test]
@@ -325,7 +338,7 @@ fn t31_t40_aligned_arrays_keep_empty_entries() {
 #[test]
 fn t56_bracket_inside_a_quoted_value() {
     let w = |asin: &str, brand: &str| json!({ "asin": asin, "name": "W", "brand": brand, "current_price": "$10.00", "link": "", "features": "- f", "image": "" });
-    let note = notes::build_note(&order("111-2222222-3333333", json!([w("B0BRACKET1", "Foo]Bar"), w("B0BRACKET2", "Acme")])), &[]);
+    let note = notes::build_note(&order("111-2222222-3333333", json!([w("B0BRACKET1", "Foo]Bar"), w("B0BRACKET2", "Acme")])), &[], 2);
     assert!(note.contains("brand: [\"Foo]Bar\", \"Acme\"]"));
     let p = notes::parse_note(&note, "", 0.0, &|_| None).unwrap().order;
     assert_eq!(p["items"][0]["brand"], "Foo]Bar");

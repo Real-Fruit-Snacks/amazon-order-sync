@@ -1,54 +1,81 @@
-# amazon-order-sync Usage & Sample Output
+# Install and use Amazon Order Sync
 
-Detailed installation options, live-verified sample notes, architecture summary, configuration quick reference, tested platforms, and known issues for `amazon-order-sync`. For the full dashboard, headless sync, review drafts, and troubleshooting guide see [guide.md](guide.md); for the HTTP API see [api.md](api.md).
+The app consists of a local server and a browser extension. You can [inspect a fictional order](https://real-fruit-snacks.github.io/amazon-order-sync/#bench) before installing anything. For scheduling, reviews and advanced settings, see the [guide](guide.md) and [HTTP API](api.md).
 
 ## Install & Browser Extension
 
-Windows (PowerShell):
+Download the Windows ZIP or Linux tarball and `SHA256SUMS.txt` from the [same release](https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest). You can copy these files to another computer. Setup uses local files. Sync requires a connection to Amazon.
+
+### Windows x64
+
+1. In the download folder, compare the output below with the entry for the ZIP in `SHA256SUMS.txt`. Stop if they differ.
+2. Extract the archive into a permanent location such as `%LOCALAPPDATA%\Programs\amazon-order-sync`.
+3. Open PowerShell in the extracted folder. Review `install.ps1` and run the second command below as your regular user.
 
 ```powershell
-$zip = "$env:TEMP\amazon-order-sync-windows.zip"
-Invoke-WebRequest https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip -OutFile $zip
-Expand-Archive $zip "$env:LOCALAPPDATA\Programs\amazon-order-sync" -Force
-Set-ExecutionPolicy -Scope Process Bypass; & "$env:LOCALAPPDATA\Programs\amazon-order-sync\install.ps1"
+Get-FileHash .\amazon-order-sync-windows.zip -Algorithm SHA256
 ```
 
-Linux (x86-64, systemd user service):
-
-```sh
-curl -fsSL https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-linux.tar.gz | tar xz && ./amazon-order-sync/install.sh
+```powershell
+.\install.ps1
 ```
 
-With no network: copy the zip or tarball over, expand it, and run `install.ps1` or `install.sh` from that folder; nothing is downloaded and nothing else needs to be installed. The Linux binary is static, so it runs on any x86-64 distribution.
+The app starts in the tray. To skip the desktop shortcut or sign-in registration, use `-NoShortcut` or `-NoAutostart` when installing. If local policy prevents scripts, you can start `AmazonOrderSync.exe` directly. Save the extension from the same archive alongside it.
 
-Then load the extension: open `brave://extensions` (or `chrome://extensions`, `edge://extensions`), turn on Developer mode, choose **Load unpacked**, and pick the `browser-extension` folder the installer prints. Open your Amazon order history and press **Sync Current Page**.
+### Linux x64
+
+From the download folder, compare the hash with the matching entry in `SHA256SUMS.txt`. After checking it, extract and install under your own account.
+
+```bash
+sha256sum amazon-order-sync-linux.tar.gz
+```
+
+```bash
+tar -xzf amazon-order-sync-linux.tar.gz
+cd amazon-order-sync
+bash ./install.sh
+```
+
+The installer creates a systemd user service. If your session has no user service manager, start `~/.local/share/amazon-order-sync/amazon-order-sync serve` in a terminal and leave it open while using the app.
+
+### Connect the browser
+
+1. Open `brave://extensions`, `edge://extensions` or `chrome://extensions`.
+2. Enable **Developer mode** and select **Load unpacked**. On Windows, use `browser-extension` from the installation folder. On Linux, choose `~/.local/share/amazon-order-sync/browser-extension`.
+3. Sign in to Amazon and open **Your Orders**. Select **Sync current page** in the extension.
+4. Choose **Open dashboard** or visit `http://127.0.0.1:27483`. Confirm the first order looks right. **Sync all pages** reads the remaining pages of the selected order history.
+
+### Upgrade
+
+Back up your notes and configuration. On Windows, choose **Quit and stop server** from the tray before replacing the application files in the same folder. On Linux, unpack the new release into a fresh directory. Run the matching installer again, reload the extension in your browser and refresh open dashboard tabs. Keep the server and extension on the same version.
 
 ## Where the Notes Go
 
-The orders in the cover graphic are made up. The notes below are what the server wrote for them, unedited, in [docs/samples](samples); CI runs the server on those orders again on every push and fails if its output changes.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/slip-dark.svg">
+  <img alt="The order date selects a monthly folder. The app writes the order number, total, recipient and items to a single Markdown file." src="assets/slip-light.svg" width="100%">
+</picture>
 
-Every file the server wrote for the three sample orders:
+The local server generated the [sample notes](samples) from three fictional orders. The project checks regenerate them and compare the results with the files in the repository.
+
+The server wrote these files for the three examples.
 
 <!-- sample-files:begin -->
 ```text
 ~/AmazonOrders/Orders/2026/08-August/Order-114-6203318-0071592.md
 ~/AmazonOrders/Orders/2026/09-September/Order-113-0927751-3104428.md
 ~/AmazonOrders/Orders/2026/10-October/Order-112-4418203-6650917.md
-~/AmazonOrders/Orders/assets/B0DCBL6062.jpg
-~/AmazonOrders/Orders/assets/B0DLMP4207.jpg
-~/AmazonOrders/Orders/assets/B0DNTB2213.jpg
-~/AmazonOrders/Orders/assets/B0DSKL1035.jpg
+~/AmazonOrders/Orders/assets/B0DCBL6062.png
+~/AmazonOrders/Orders/assets/B0DLMP4207.png
+~/AmazonOrders/Orders/assets/B0DNTB2213.png
+~/AmazonOrders/Orders/assets/B0DSKL1035.png
 ```
 <!-- sample-files:end -->
 
-The frontmatter is one array per field, in item order: the second brand, price and ASIN belong to the second item. Below it, each item gets its own section. Here is the cable from the October order. Its review was already posted on Amazon, so the note holds what was posted:
+Each frontmatter array follows the order of the items. For the cable in the October order, the second brand, price and ASIN belong together. This excerpt shows the features and the review imported from the fictional order.
 
 <!-- sample-item:begin -->
 ```markdown
-### Braided USB-C Cable, 6 ft, 2-Pack
-
-![image](assets/B0DCBL6062.jpg)
-
 #### Features
 Nylon braid, aluminum ends
 - 60 W charging
@@ -64,14 +91,14 @@ Nylon braid, aluminum ends
 ```
 <!-- sample-item:end -->
 
-Syncing an order again rewrites its details and keeps what you wrote: a review typed under the placeholder, a draft you saved, a box you ticked.
+When you sync again, the server updates the order details and preserves reviews, saved drafts and checked boxes.
 
 ## What's In It
 
-| Part | Does |
+| Part | Purpose |
 |---|---|
 | `src/` | The program, in Rust: the server (writes the notes, caches images, serves the dashboard and the API at `http://127.0.0.1:27483`) and, on Windows, the tray app around it (notifications, menu for sync, login, notes and logs) |
-| `server/dashboard.html` | Dashboard: spend by month, orders, price drops, repeat purchases, review drafts, sync status, CSV/JSON export, backfill import. Built into the program, with its fonts and icons |
+| `server/dashboard.*` | Local dashboard with spend by month, orders, price drops, repeat purchases, review drafts, sync status, CSV/JSON export, backfill import. Built into the program, with its fonts and icons |
 | `browser-extension/` | Reads your Amazon order pages and sends them to the server; fills Amazon's review form from a saved draft for you to edit and post |
 | `install.ps1`, `install.sh` | Installers for Windows (tray app, start with Windows) and Linux (systemd user service) |
 | Headless sync | On a schedule the server runs your browser headless with the extension, after a one-time login |
@@ -93,14 +120,12 @@ Every key, including notifications, review checks and Gemini limits, is in [guid
 
 ## Tested On
 
-- Windows with Brave and the tray app: daily setup
-- CI on every push, on Ubuntu and Windows: the Rust tests, the HTTP tests against the built program (headless-run tests need a POSIX shell and are skipped on Windows), and a parity test comparing responses, notes, and Gemini prompts against the last Node.js server (2.3.0). Also Windows PowerShell 5.1, PSScriptAnalyzer, shellcheck, and sample orders synced through the real server
-- *Not* tested: macOS, Firefox, Amazon sites other than amazon.com in day-to-day use
+The test suite runs on Windows and Ubuntu. It covers order storage, the HTTP API, the original file format and installer scripts. Headless tests that need a POSIX shell run on Linux. The samples use simulated data and a local image server. Live order pages vary by region.
 
 ## Known Issues
 
 - Google Chrome ignores `--load-extension` since version 137, so headless sync can't load the extension there. Use Brave, Edge or Chromium for headless runs; manual sync from the popup works in Chrome.
 - The extension reads Amazon's pages as they are today. When Amazon changes its order or review pages, sync or auto-fill can break until the extension is updated.
 - Each item in a note ends with a line of `---`. If you edit a note by hand, don't add a `---` line inside a review; the dashboard's editor rewrites one as `- - -` for you.
-- A note links its images as `assets/<ASIN>.jpg`, but the images sit in `Orders/assets/`, not in the note's month folder. The dashboard finds them by ASIN; a Markdown editor that resolves the link from the note's own folder shows a broken image.
+- Keep the folder structure intact when moving notes. Version 3.1 writes image links relative to the note file. Re-sync a note from an older version to refresh its links. Existing files stay untouched until you sync them.
 - The headless browser profile holds a signed-in Amazon session. It stays on your computer, in `%LOCALAPPDATA%\amazon-order-sync\browser-profile` or `~/.local/share/amazon-order-sync/browser-profile`; delete it to sign out.

@@ -1,32 +1,49 @@
 # amazon-order-sync
 
-Syncs your Amazon orders into local Markdown notes
+Save Amazon orders as local Markdown notes
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/slip-dark.svg">
-  <img alt="A packing slip for a made-up order, 113-0927751-3104428, is scanned top to bottom. As each field lights up, the matching frontmatter line prints in the note beside it: order_id, date, total, status, ship_to, then brand, price, asin, url, reviewed and rating. The note is saved as Orders/2026/09-September/Order-113-0927751-3104428.md, and the October order comes back the same way." src="docs/assets/slip-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cover-dark.svg">
+  <img src="docs/assets/cover-light.svg" alt="Amazon Order Sync. A receipt rises from an open parcel above an alpine lake." width="100%">
 </picture>
 
+[Explore a sample order](https://real-fruit-snacks.github.io/amazon-order-sync/#bench) · [Downloads](https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest) · [Install and upgrade](docs/USAGE.md)
+
+## Get started
+
+Download the archive for your system. Extract it and run the command below in the folder containing the installer.
+
+**Windows x64** · [ZIP](https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip) · Keep the extracted folder in place.
+
 ```powershell
-$zip = "$env:TEMP\amazon-order-sync-windows.zip"
-Invoke-WebRequest https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip -OutFile $zip
-Expand-Archive $zip "$env:LOCALAPPDATA\Programs\amazon-order-sync" -Force
-Set-ExecutionPolicy -Scope Process Bypass; & "$env:LOCALAPPDATA\Programs\amazon-order-sync\install.ps1"
+.\install.ps1
 ```
 
-- **Local Markdown archive:** Saves one Markdown note per order filed by month (`Orders/YYYY/MM-Month/Order-<id>.md`) with cached product images next to them; re-syncing preserves your reviews and drafts.
-- **Single Rust binary + extension:** Browser extension reads your Amazon order history and posts to `127.0.0.1:27483`; includes a Windows tray app (or Linux `systemd` user service) and embedded local dashboard.
-- **Zero external servers:** Everything stays on your machine unless you opt into Gemini review drafts with your own API key.
-- **Optional headless sync:** Scheduled browser runs keep notes updated automatically after a one-time login (Brave, Edge, or Chromium).
+**Linux x64** · [tar.gz](https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-linux.tar.gz) · The installer sets up a systemd user service.
+
+```bash
+bash ./install.sh
+```
+
+Open the extensions manager in Brave, Edge, Chromium or Chrome. Enable **Developer mode**, choose **Load unpacked** and select the `browser-extension` folder the installer prints.
+
+Sign in to Amazon, open **Your Orders** and choose **Sync current page** in the extension. Select **Open dashboard** to check your archive.
+
+## Your archive
+
+- Open one note per order in any Markdown editor, filed by year and month.
+- Search past purchases, compare monthly spending by currency and export CSV or JSON.
+- Keep your review drafts and posted reviews when you sync an order again.
+- Import Amazon’s order history CSV or schedule updates with a separate browser profile.
+
+Sync connects to Amazon. Your notes stay on your device. Optional Gemini drafts send product details and review examples to Google when you configure a key. Read the [data settings](docs/guide.md#security-model) before enabling drafts.
 
 ## Documentation
 
-- [Project Page & Screenshots](https://real-fruit-snacks.github.io/amazon-order-sync/)
-- [Usage, Linux/Offline Install, Sample Output & Known Issues](docs/USAGE.md)
-- [Full Guide & Configuration](docs/guide.md) · [HTTP API](docs/api.md)
-- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-- [Issues](https://github.com/Real-Fruit-Snacks/amazon-order-sync/issues): questions and bug reports
+[Guide](docs/guide.md) · [HTTP API](docs/api.md) · [Known issues](docs/USAGE.md#known-issues) · [Changes](CHANGELOG.md)
+
+[Contribute](https://github.com/Real-Fruit-Snacks/amazon-order-sync/blob/main/CONTRIBUTING.md) · [Report a bug](https://github.com/Real-Fruit-Snacks/amazon-order-sync/issues) · [Security](https://github.com/Real-Fruit-Snacks/amazon-order-sync/security/policy)
 
 ## License
 
-[MIT](LICENSE). Not affiliated with Amazon. Bundled fonts (`Big Shoulders Stencil`, `Albert Sans`, `Azeret Mono`) are SIL OFL 1.1 (`server/fonts/OFL.txt`, `docs/fonts/OFL.txt`).
+[MIT](LICENSE). Bundled fonts use the [SIL Open Font License](docs/fonts/OFL.txt). Independent of Amazon.

@@ -1,7 +1,15 @@
 # Security
 
-amazon-order-sync runs on your computer. The server listens on `127.0.0.1` only, refuses any request whose `Host` isn't `127.0.0.1` or `localhost` on its port, and answers only its own dashboard, its own extension (by fixed ID) and local tools without an Origin. Your order history, notes, images and config stay on your disk. The only outside service it calls is the Gemini API, and only when you add a key; for each draft it sends the product's name, brand and listing features, up to three public customer reviews of that product, and up to three of your own posted reviews as style samples. It never sends your order numbers, prices or address. [docs/guide.md](docs/guide.md#security-model) has the details.
+## Reporting a problem
 
-The headless browser profile holds a signed-in Amazon session. Treat that folder like a password.
+Use [private vulnerability reporting](https://github.com/Real-Fruit-Snacks/amazon-order-sync/security/advisories/new) for a security problem. Include the version, operating system, browser and steps using fictional orders. Leave out your configuration, signed-in profile, order numbers, screenshots with personal details and API keys.
 
-Report a security problem through GitHub's private vulnerability reporting (Security tab, "Report a vulnerability"), not a public issue. I aim to reply within a week. Only the latest release is supported.
+I aim to reply within a week. Only the latest release is supported.
+
+## Data handling
+
+The server listens on `127.0.0.1`. It checks the requested host and browser origin. The local dashboard, extension with its fixed ID, and local tools without a browser origin can access the archive. Keep the port local and use a trusted operating system account.
+
+Order notes, cached images, exports and logs can contain private information. The scheduled browser profile holds a signed-in Amazon session. Keep the profile and configuration private. Uninstalling the program leaves this data in place.
+
+Sync connects to Amazon. The app also retrieves product images. Configuring a Gemini key enables external review drafts. A request may contain the product name, brand, listing features, up to three public reviews and up to three of your own posted reviews as writing samples. The [guide](docs/guide.md#security-model) explains the settings.
