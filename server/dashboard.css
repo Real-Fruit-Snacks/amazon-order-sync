@@ -117,8 +117,7 @@ select { cursor: pointer; padding-inline: 10px; }
 .btn.primary:hover, #syncNowBtn:not(.danger):hover { background: var(--rfs-primary-hover); }
 .danger { color: var(--rfs-fault); border-color: currentColor; }
 .danger:hover { background: var(--rfs-fault-fill); color: var(--rfs-on-fault); border-color: transparent; }
-button:disabled, input:disabled, select:disabled { cursor: not-allowed; opacity: .63; }
-:disabled { pointer-events: auto; }
+button:disabled, input:disabled, select:disabled { cursor: not-allowed; }
 .linkbtn { color: var(--steel); font-size: .9rem; text-decoration: underline; text-underline-offset: .23em; min-height: 36px; }
 #loading, #error, .notice, .hint, .missing-notice, .guidance-box, #autoSyncLine {
   background: var(--tint); border-left: 3px solid var(--steel); border-radius: 4px;
@@ -477,6 +476,17 @@ input:is([type=checkbox],[type=radio]) { width: 20px; height: 20px; flex: none; 
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+@media (forced-colors: none) {
+  /* Keep unavailable actions readable without the active orange fill. */
+  :is(button, input, select, #syncNowBtn:not(.danger)):disabled {
+    color: var(--rfs-mute);
+    background: var(--rfs-raised);
+    border-color: var(--rfs-line-strong);
+    box-shadow: none;
+    opacity: 1;
+  }
+  button:disabled { border-style: dashed; }
 }
 @media (forced-colors: active) {
   button, .btn, .quiet-link { border: 1px solid ButtonText; }

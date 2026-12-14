@@ -7,7 +7,7 @@ a { color: var(--rfs-steel-ink); text-decoration-thickness: 1px; text-underline-
 a:not(.rfs-btn):hover { color: var(--rfs-beacon-ink) }
 input, select, button, textarea { font: inherit; color: inherit }
 button { appearance: none; padding: 0; background: transparent; cursor: pointer; border: 0; border-radius: var(--rfs-radius-sm) }
-button:disabled { cursor: default; opacity: .55 }
+button:disabled { cursor: not-allowed }
 button, a { touch-action: manipulation }
 button, input, select, summary { min-height: 44px }
 :focus-visible { outline: 2px solid var(--rfs-focus); outline-offset: 3px }
@@ -264,6 +264,12 @@ dd { margin:0; color:var(--rfs-mute) }
   .meta { font-size:.74rem }
   .order { padding:.64rem }
   .studio .switches button { font-size:.86rem }
+}
+@media (forced-colors:none) {
+  :is(button, .switches button, .rfs-btn):disabled {
+    color:var(--rfs-mute); background:var(--rfs-raised);
+    border:1px dashed var(--rfs-line-strong); opacity:1
+  }
 }
 @media (forced-colors:active) {
   .switches [aria-pressed="true"],.sf[aria-pressed="true"] { outline:2px solid Highlight; outline-offset:-4px }

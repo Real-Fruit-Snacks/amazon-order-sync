@@ -28,7 +28,7 @@ button {
   transition: background-color var(--rfs-dur-fast), border-color var(--rfs-dur-fast);
 }
 button:hover { color: var(--rfs-steel-ink); background: var(--rfs-raised); border-color: var(--rfs-steel-ink); }
-button:disabled { opacity: .7; cursor: wait; }
+button:disabled { cursor: wait; }
 :focus-visible { outline: 2px solid var(--rfs-focus); outline-offset: 3px; }
 .icon-button { margin-left: auto; width: 44px; border-color: var(--rfs-line); }
 :root:not([data-theme=light]) #theme svg:last-child,
@@ -84,6 +84,13 @@ a {
 }
 #ver { margin-left: auto; font: 480 .75rem var(--rfs-font-mono); color: var(--rfs-mute); }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+@media (forced-colors: none) {
+  :is(button, #stopSyncBtn):disabled {
+    color: var(--rfs-mute);
+    background: var(--rfs-raised);
+    border: 1px dashed var(--rfs-line-strong);
+  }
+}
 @media (forced-colors: active) {
   .archive::before { display: none; }
   :is(.buttons .primary, #stopSyncBtn:hover):enabled {
