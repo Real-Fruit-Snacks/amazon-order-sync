@@ -479,8 +479,28 @@ input:is([type=checkbox],[type=radio]) { width: 20px; height: 20px; flex: none; 
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 @media (forced-colors: active) {
-  button, .btn, .quiet-link, .tab { border: 1px solid ButtonText; }
-  .tab.active, .star.on, .radio-opt:has(:checked), .check-opt:has(:checked) { border: 2px solid Highlight; }
+  button, .btn, .quiet-link { border: 1px solid ButtonText; }
+  .tab { border: 0; }
+  .tab.active { text-decoration: underline 3px Highlight; text-underline-offset: .45em; }
+  .tab:focus-visible { outline-offset: 1px; }
+  .star.on, .radio-opt:has(:checked), .check-opt:has(:checked) { border: 2px solid Highlight; }
+  /* Keep the text and its backdrop in one system color pair. */
+  :is(.btn.primary, #syncNowBtn:not(.danger), .danger:hover):enabled {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: ButtonBorder;
+  }
+  :is(.btn.primary, #syncNowBtn:not(.danger), .danger):enabled:hover {
+    text-decoration: underline;
+    text-underline-offset: .22em;
+  }
+  :is(button, .btn.primary, #syncNowBtn):disabled {
+    background: ButtonFace;
+    color: GrayText;
+    border-color: GrayText;
+    opacity: 1;
+  }
   .bar, .h-fill, .gem-fill, .perf-bar { background: ButtonText; }
   .bar-col[aria-pressed=true] .bar { background: Highlight; }
   .overview-hero::before { display: none; }
