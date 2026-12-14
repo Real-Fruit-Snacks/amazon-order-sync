@@ -1,9 +1,8 @@
 """Draw the usage guide illustration in docs/assets/slip-dark.svg and slip-light.svg.
 
-A packing slip for a made-up order sits next to the note the server wrote for it. In a 14 s loop a
+A packing slip for a made-up order sits next to the note the server wrote for it. In a single pass a
 scan runs down the next order's slip, each field lights as the scan reaches it, the frontmatter lines
-that came from that field print, and the folder it was filed in appears above. Then the first order
-again. The SVG's base styles are the first frame (the October order, complete), which is what a
+that came from that field print, and the folder it was filed in appears above. Each scan takes under three seconds. The first order returns and stays on screen. The SVG's base styles are the first frame (the October order, complete), which is what a
 viewer that skips the animation shows.
 
 The slips come from tools/samples.json and the notes from docs/samples/, which
@@ -30,15 +29,15 @@ OUT = os.path.join(ROOT, "docs", "assets")
 THEMES = {
     "dark": dict(bg="#050507", line="#333441", file="#08080B", tab="#14141A", ink="#F4F5F8", mute="#B3B5C0",
                  key="#74B8E8", yes="#3DDC97", no="#FF5C6C", ember="#FF9254", steel="#1F547A", beacon="#F06E2B",
-                 paper="#F4F5F8", pink="#050507", pmint="#15794D", beam="#FF9254", hl="#FFC247"),
+                 paper="#F4F5F8", pink="#050507", pmint="#127247", beam="#FF9254", hl="#FFC247"),
     "light": dict(bg="#F5F7F9", line="#CBD3DD", file="#FFFFFF", tab="#E3E8EE", ink="#0D1016", mute="#474D59",
-                  key="#164669", yes="#15794D", no="#B91C2E", ember="#AD3D0A", steel="#164669", beacon="#BD4811",
-                  paper="#FFFFFF", pink="#0D1016", pmint="#15794D", beam="#AD3D0A", hl="#FFC247"),
+                  key="#164669", yes="#127247", no="#B91C2E", ember="#AD3D0A", steel="#164669", beacon="#BD4811",
+                  paper="#FFFFFF", pink="#0D1016", pmint="#127247", beam="#AD3D0A", hl="#FFC247"),
 }
 
 W, H = 1000, 580
 CYCLE = 14.0
-SHOW = [0, 1]                 # orders from samples.json: the loop shows these two
+SHOW = [0, 1]                 # the two orders in the illustration
 SWITCH = [(2.5, 1), (9.0, 0)]  # (time, order index): a new slip arrives and is scanned
 SCAN_DELAY, SCAN, LINE_GAP, SETTLE = 0.2, 1.9, 0.065, 0.45
 
@@ -64,8 +63,7 @@ SANS = "albert-sans-latin.woff2"
 MONO = "azeret-mono-latin.woff2"
 F = dict(
     route=font(STENCIL, wght=800),
-    big=font(STENCIL, wght=800),
-    label=font(MONO, wght=700),
+    label=font(MONO, wght=600),
     value=font(SANS, wght=650),
     mono=font(MONO, wght=400),
     monob=font(MONO, wght=600),
@@ -186,13 +184,17 @@ def note_lines(md):
 
 def build(theme, orders, notes):
     c = THEMES[theme]
-    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img">']
+    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
+         'aria-labelledby="order-title order-desc">',
+         '<title id="order-title">From packing slip to Markdown</title>',
+         '<desc id="order-desc">A sample order becomes a local note. The order date sets the folder. '
+         'The note includes the price, delivery status and items.</desc>']
     css, base = [], []
 
     sx, sy, sw = 40, 108, 340          # slip
     fx, fy, fw = 404, 108, 556         # file
     fh = H - 36 - fy
-    tab = 38
+    tab = 44
 
     def field_layout(order):
         rows = [("order_id", 0, 98), ("row", 98, 58), ("status", 156, 58), ("ship_to", 214, 56)]
@@ -285,8 +287,8 @@ def build(theme, orders, notes):
         parts = [("ORDERS", c["mute"]), ("/", c["ember"]), (year, c["mute"]), ("/", c["ember"]), (month.upper(), c["ink"])]
         g = []
         for s, col in parts:
-            g.append(text(s, x, 76, 46, F["route"], col))
-            x += advance(s, 46, F["route"]) + 7
+            g.append(text(s, x, 76, 44, F["route"], col, ls=0.055))
+            x += advance(s, 44, F["route"], 0.055) + 10
         o.append(f'<g class="{cls}r">' + "".join(g) + "</g>")
 
         # --- the slip ---
@@ -301,17 +303,17 @@ def build(theme, orders, notes):
                 g.append(f'<rect x="{sx}" y="{sy + top}" width="{sw}" height="2" fill="{c["pink"]}"/>')
         g.append(f'<rect x="{sx + 188}" y="{sy + 98}" width="2" height="58" fill="{c["pink"]}"/>')
         lx = sx + 16
-        g.append(text("ORDER #", lx, sy + 24, 10, F["label"], c["pink"], ls=0.08))
+        g.append(text("ORDER NUMBER", lx, sy + 24, 10, F["label"], c["pink"], ls=0.08))
         g.append(f'<rect x="{sx + sw - 134}" y="{sy + 11}" width="118" height="19" rx="2" fill="none" stroke="{c["pink"]}" stroke-width="1.5"/>')
         g.append(text("SAMPLE ORDER", sx + sw - 75, sy + 24.5, 9.5, F["label"], c["pink"], ls=0.06, anchor="middle"))
-        g.append(text(order["order_id"], lx, sy + 55, 29, F["big"], c["pink"], ls=0.03))
-        g.append(barcode(order["order_id"], lx, sy + 64, sw - 32, 24, c["pink"]))
+        g.append(text(order["order_id"], lx, sy + 55, 21, F["monob"], c["pink"], ls=0.01))
+        g.append(barcode(order["order_id"], lx, sy + 64, sw - 32, 22, c["pink"]))
         g.append(text("ORDER PLACED", lx, sy + 98 + 21, 9.5, F["label"], c["pink"], ls=0.08))
         g.append(text(order["date"], lx, sy + 98 + 44, 15.5, F["value"], c["pink"]))
         g.append(text("TOTAL", sx + 204, sy + 98 + 21, 9.5, F["label"], c["pink"], ls=0.08))
         g.append(text(order["total"], sx + 204, sy + 98 + 44, 15.5, F["value"], c["pink"]))
         g.append(text("STATUS", lx, sy + 156 + 21, 9.5, F["label"], c["pink"], ls=0.08))
-        g.append(text(order["status"].upper(), lx, sy + 156 + 48, 26, F["route"], c["pink"], ls=0.03))
+        g.append(text(order["status"], lx, sy + 156 + 46, 16, F["value"], c["pink"]))
         g.append(text("SHIP TO", lx, sy + 214 + 21, 9.5, F["label"], c["pink"], ls=0.08))
         g.append(text(order["ship_to"], lx, sy + 214 + 44, 15.5, F["value"], c["pink"]))
         n = len(order["items"])
@@ -324,8 +326,10 @@ def build(theme, orders, notes):
             g.append(text(it["name"], lx + 28, iy, 13.5, F["value"], c["pink"]))
             g.append(text(f'{it["brand"]} · {it["current_price"]} · {it["asin"]}', lx + 28, iy + 18, 10, F["mono"], c["pink"]))
             posted = it.get("is_reviewed") and it.get("review_title")
-            g.append(f'<rect x="{lx + 28.75}" y="{iy + 29.75}" width="8.5" height="8.5" rx="1" fill="{c["pmint"] if posted else "none"}" stroke="{c["pmint"] if posted else c["pink"]}" stroke-width="1.5"/>')
-            g.append(text(f'REVIEW POSTED, {it["review_rating"]} OF 5' if posted else "NO REVIEW YET", lx + 43, iy + 38, 9, F["label"], c["pink"], ls=0.06))
+            badge, color = ("[ok]", c["pmint"]) if posted else ("[ ]", c["pink"])
+            label = f'Reviewed · {it["review_rating"]} of 5' if posted else "No review yet"
+            g.append(text(badge, lx + 28, iy + 38, 10, F["monob"], color))
+            g.append(text(label, lx + 61, iy + 38, 10.5, F["mono"], c["pink"]))
             iy += 66
         g.append(f'<rect class="{cls}scan" x="{sx - 2}" y="{sy}" width="{sw + 4}" height="3" fill="{c["beam"]}" opacity="0"/>')
         g.append("</g>")
@@ -333,17 +337,29 @@ def build(theme, orders, notes):
 
         # --- the file tab: path, then Writing or Saved ---
         dirpart = folder + "/"
-        tx = fx + 14
-        o.append(f'<g class="{cls}">' + text(dirpart, tx, fy + 24, 11, F["mono"], c["mute"])
-                 + text(fname, tx + advance(dirpart, 11, F["mono"]), fy + 24, 11, F["monob"], c["ink"]) + "</g>")
-        for state, col, word in (("s", c["yes"], "SAVED"), ("w", c["ember"], "WRITING")):
-            ww = advance(word, 10.5, F["label"], 0.08)
-            o.append(f'<g class="{cls}{state}"><rect x="{fx + fw - 26 - ww:.1f}" y="{fy + 16}" width="7" height="7" rx="1.5" fill="{col}"/>'
-                     + text(word, fx + fw - 14, fy + 23.5, 10.5, F["label"], col, ls=0.08, anchor="end") + "</g>")
+        tx = fx + 56
+        g = [text("[md]", fx + 14, fy + 26, 11, F["monob"], c["key"]),
+             text(dirpart, tx, fy + 26, 11, F["mono"], c["mute"]),
+             text(fname, tx + advance(dirpart, 11, F["mono"]), fy + 26, 11, F["monob"], c["ink"])]
+        o.append(f'<g class="{cls}">' + "".join(g) + "</g>")
+        for state, color, mark, word in (("s", c["yes"], "[ok]", "Saved"),
+                                         ("w", c["ember"], "[i]", "Writing")):
+            label_size = 11
+            gap, pad = 6, 9
+            width = (advance(word, label_size, F["monob"]) + advance(mark, label_size, F["monob"])
+                     + 2 * pad + gap)
+            left = fx + fw - width - 12
+            if tx + advance(dirpart + fname, 11, F["monob"]) > left - 12:
+                raise ValueError("Leave a gap between the filename and its status")
+            g = [f'<rect x="{left:.1f}" y="{fy + 9}" width="{width:.1f}" height="26" '
+                 f'rx="4" fill="{c["file"]}" stroke="{c["line"]}"/>',
+                 text(mark, left + pad, fy + 26, label_size, F["monob"], color),
+                 text(word, left + width - pad, fy + 26, label_size, F["monob"], c["ink"], anchor="end")]
+            o.append(f'<g class="{cls}{state}">' + "".join(g) + "</g>")
 
         # --- the note ---
         g = []
-        ly, step, size = fy + tab + 24, 20.6, 12.2
+        ly, step, size = fy + tab + 24, 20.3, 12.4
         for n, (f_, toks) in enumerate(lines):
             x = fx + 16
             parts = []
@@ -354,18 +370,20 @@ def build(theme, orders, notes):
             g.append(f'<g class="{cls}l{n}">' + "".join(parts) + "</g>")
         o.append(f'<g clip-path="url(#win)">' + "".join(g) + "</g>")
 
-    # subtle fade over the bottom edge (the note goes on)
+    # Leave a dedicated footer below the outlined Markdown sample.
     o.append(f'<g clip-path="url(#win)"><rect x="{fx}" y="{fy + fh - 46}" width="{fw}" height="46" fill="url(#fadev)"/></g>')
-    o.append(text("EACH ITEM HAS A SECTION FOR FEATURES AND YOUR REVIEW", fx + 16, fy + fh - 14, 9.2, F["label"], c["mute"], ls=0.06))
+    o.append(f'<rect x="{fx + 1}" y="{fy + fh - 39}" width="{fw - 2}" height="1" fill="{c["line"]}"/>')
+    o.append(text("Each item has a section for features and your review.", fx + 16, fy + fh - 15,
+                  12.5, F["value"], c["mute"]))
 
-    rules = "".join(f".{k}{{animation:{k} {CYCLE}s step-end infinite}}" for k, _ in base)
+    rules = "".join(f".{k}{{animation:{k} {CYCLE}s step-end 1 both}}" for k, _ in base)
     for i in SHOW:
-        rules += f".o{i}scan{{animation:o{i}scan {CYCLE}s linear infinite}}"
-        rules += "".join(f".o{i}h{nm}{{animation:o{i}h{nm} {CYCLE}s linear infinite}}" for nm in ("order_id", "date", "total", "status", "ship_to", "items"))
+        rules += f".o{i}scan{{animation:o{i}scan {CYCLE}s linear 1 both}}"
+        rules += "".join(f".o{i}h{nm}{{animation:o{i}h{nm} {CYCLE}s linear 1 both}}" for nm in ("order_id", "date", "total", "status", "ship_to", "items"))
     first = "".join(f".{k}{{opacity:{1 if any(a == 0.0 for a, _ in w) else 0}}}" for k, w in base)
-    o.insert(1, f"<style>{first}@media (prefers-reduced-motion:no-preference){{{''.join(css)}{rules}}}</style>")
+    o.insert(3, f"<style>{first}@media (prefers-reduced-motion:no-preference){{{''.join(css)}{rules}}}</style>")
     defs = "".join(f'<path id="{gid}" d="{d}"/>' for gid, d in _glyphs.values() if d)
-    o.insert(2, f"<defs>{defs}</defs>")
+    o.insert(4, f"<defs>{defs}</defs>")
     o.append("</svg>")
     return "".join(o)
 
@@ -383,4 +401,4 @@ for theme in THEMES:
     path = os.path.join(OUT, f"slip-{theme}.svg")
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(build(theme, orders, notes) + "\n")
-    print(f"wrote {os.path.relpath(path, ROOT)} ({os.path.getsize(path) // 1024} KB)")
+    print(f"[ok] Wrote {os.path.relpath(path, ROOT)} ({os.path.getsize(path) // 1024} KB)")

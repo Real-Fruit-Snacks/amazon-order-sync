@@ -26,15 +26,34 @@ def main():
         width = max(cover.advance("display", part, 1, cover.TRACK_DISPLAY) for part in lines)
         return lines, min(cover.NAME_MAX, int(cover.V2_COL / width))
 
+    cover.TRACK_DISPLAY = 0.055
     cover.name_lines = layout
     scene = (ASSETS / "parcel.svg").read_text(encoding="utf-8")
     foreground = scene.split("</title>", 1)[1].rsplit("</svg>", 1)[0]
+    # Put the parcel in front of the sky's reading gradient at both aspect ratios.
+    field = cover.landscape_field
+
+    def parcel_field(colors, theme, w, h, kind, supplied):
+        backdrop = field(colors, theme, w, h, kind, supplied)
+        size = h / cover.V2_PH * 0.71
+        left = w * 0.632 - 266 * size
+        return (backdrop + f'<g transform="translate({left:.3f} {h * 0.192:.3f}) '
+                f'scale({size:.7f})">{foreground}</g>')
+
+    cover.landscape_field = parcel_field
     with tempfile.TemporaryDirectory() as directory:
         for mode, suffix in (("dark", ""), ("light", "-light")):
             landscape = BRAND / "docs" / "assets" / f"cover-art{suffix}.svg"
             panel = Path(directory) / f"landscape-{mode}.svg"
-            panel.write_text(landscape.read_text(encoding="utf-8").rstrip() + "\n" + foreground,
-                             encoding="utf-8", newline="\n")
+            # Crop the sky uniformly. Its left edge must remain behind the title veil.
+            sky = landscape.read_text(encoding="utf-8").rstrip()
+            # The standard right-hand flock would be clipped on the taller social card.
+            sky = sky.replace('<g class="birds"', '<g class="birds" transform="translate(-668 -40)"', 1)
+            panel.write_text(
+                f'<g transform="translate(60.24 -20.16) scale(1.09)">{sky}</g>\n',
+                encoding="utf-8",
+                newline="\n",
+            )
             output = ASSETS / f"cover-{mode}.svg"
             svg = cover.compose(cfg, mode, directory)
             clean = "\n".join(line.rstrip() for line in svg.splitlines()) + "\n"
