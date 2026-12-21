@@ -12,14 +12,14 @@ The parcel represents an Amazon order. Its receipt represents the note on disk. 
 | `docs/assets/cover.toml` | Product name, one-line description and cover layout |
 | `tools/samples.json` | Sample orders, packing slips and real Markdown output |
 
-Keep the adjacent [RFS brand repository](https://github.com/Real-Fruit-Snacks/rfs-brand) at `v3.1.2`, or set `RFS_BRAND_DIR` to that checkout. With its renderer dependencies installed, run these commands at the project root.
+Keep the adjacent [RFS brand repository](https://github.com/Real-Fruit-Snacks/rfs-brand) at `v3.3.2`, or set `RFS_BRAND_DIR` to that checkout. With its renderer dependencies installed, run these commands at the project root.
 
 ```bash
 python tools/make-icons.py
 python tools/cover.py
 ```
 
-The cover renderer uses temporary landscape panels. Commit the two SVG covers and the dark social PNG. Keep intermediate renderings out of the website. Inspect the cover at a narrow link-preview size and check the ICO frames on both light and dark backgrounds.
+The cover renderer uses temporary landscape panels. Commit the two SVG covers, their PNG stills for reduced motion, and the dark social PNG. Keep intermediate renderings out of the website. Inspect the cover at a narrow link-preview size and check the ICO frames on both light and dark backgrounds.
 
 ## Interfaces
 
@@ -40,4 +40,4 @@ python tools/make-slip.py
 
 The sample generator serves the four PNG illustrations from `docs/samples/Orders/assets` on a temporary local server and verifies that the cached copies match byte for byte. It updates `docs/samples`, the marked sections of `docs/index.html` and `docs/USAGE.md`. The slip illustration displays the complete first frame when reduced motion is enabled. Check the page by selecting each field, then compare the text you copy and the file you download with the corresponding sample.
 
-Capture Overview and Orders at 1227 × 895 in both themes from an isolated profile. Use only the three fictional orders and illustrative thumbnails. Save each view as `docs/assets/dashboard-<view>-<theme>.webp`. Check that the browser frame, private filenames and live order history are absent.
+Capture Overview and Orders at 1227 × 895 in both themes from an isolated profile. In that temporary profile, set `reviewCutoffDays` to `0` so all three unposted items appear in the review count. Sync only the fictional orders with their illustrative thumbnails, oldest first. Save each view as `docs/assets/dashboard-<view>-<theme>.webp`. Check that the browser frame, private filenames and live order history are absent.

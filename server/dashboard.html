@@ -45,13 +45,13 @@
       <button type="button" class="tab" data-tab="overview" aria-controls="panel-overview">Overview</button>
       <button type="button" class="tab" data-tab="orders" aria-controls="panel-orders">Orders</button>
       <button type="button" class="tab" data-tab="sync" aria-controls="panel-sync">Sync</button>
-      <button type="button" class="tab" data-tab="review" aria-controls="panel-review">Reviews<span class="count" id="reviewCount" hidden></span></button>
+      <button type="button" class="tab" data-tab="review" aria-controls="panel-review">Reviews<span class="count zero" id="reviewCount">0</span></button>
     </nav>
-    <div class="search">
+    <label class="search" for="search">
       <svg aria-hidden="true" class="rfs-icon" width="20" height="20"><use href="/ui/rfs-icons.svg#rfs-i-search"></use></svg>
       <input id="search" type="search" placeholder="Search orders" aria-label="Search orders" aria-keyshortcuts="/" autocomplete="off">
       <kbd aria-hidden="true">/</kbd>
-    </div>
+    </label>
     <button id="themeToggle" type="button" class="theme-toggle" aria-label="Switch to light theme">
       <svg aria-hidden="true" class="rfs-icon" width="20" height="20"><use href="/ui/rfs-icons.svg#rfs-i-sun"></use></svg><svg aria-hidden="true" class="rfs-icon" width="20" height="20"><use href="/ui/rfs-icons.svg#rfs-i-moon"></use></svg>
     </button>

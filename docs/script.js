@@ -13,8 +13,10 @@ function setTheme(name) {
   $('[name=theme-color]').content = name === 'light' ? '#F5F7F9' : '#050507';
   themeButton.ariaLabel = themeButton.title = name === 'light' ? 'Use dark theme' : 'Use light theme';
 }
+let requestedTheme = root.dataset.theme;
 themeButton.addEventListener('click', async () => {
-  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  requestedTheme = requestedTheme === 'dark' ? 'light' : 'dark';
+  const next = requestedTheme;
   try {
     localStorage.setItem('rfs-theme', next);
     localStorage.setItem('color-scheme', next);
@@ -23,7 +25,7 @@ themeButton.addEventListener('click', async () => {
   const rect = themeButton.getBoundingClientRect();
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth-x), Math.max(y, innerHeight-y)));
-  const transition = document.startViewTransition(() => setTheme(next));
+  const transition = document.startViewTransition(() => setTheme(requestedTheme));
   try {
     await transition.ready;
     root.animate({clipPath: [0,radius].map(r => `circle(${r}px at ${x}px ${y}px)`)},
@@ -31,8 +33,10 @@ themeButton.addEventListener('click', async () => {
   } catch { /* A second click can supersede the transition. */ }
 });
 window.addEventListener('storage', e => {
-  if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)
-      && root.dataset.theme !== e.newValue) setTheme(e.newValue);
+  if (['rfs-theme','color-scheme'].includes(e.key) && ['light','dark'].includes(e.newValue)) {
+    requestedTheme = e.newValue;
+    if (root.dataset.theme !== requestedTheme) setTheme(requestedTheme);
+  }
 });
 
 
@@ -47,6 +51,18 @@ const captions = {
   orders: ['Orders from October, September and August, with prices and review status.',
     'Orders groups purchases by month. Open a month to check an item or edit your review.']
 };
+// Hidden alternatives contribute their natural height, even with larger text
+// or a narrower column. Only the current message is announced.
+function reserveLines(id, lines) {
+  const current = $(id);
+  for (const line of lines) {
+    const sample = document.createElement(current.localName);
+    sample.textContent = line;
+    sample.inert = true;
+    current.parentElement.append(sample);
+  }
+}
+reserveLines('#screen-caption', Object.values(captions).map(([, caption]) => caption));
 function updateScreen() {
   const key = $('[data-screen][aria-pressed=true]').dataset.screen;
   const image = $('#dashboard');
@@ -66,11 +82,10 @@ setTheme(root.dataset.theme);
 const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 function showSetup(id) {
   press('[data-os]', $('#tab-' + id));
-  $('#pane-win').hidden = id !== 'win';
-  $('#pane-lin').hidden = id !== 'lin';
-  const folder = document.createElement('code');
-  folder.textContent = id === 'lin' ? '~/.local/share/amazon-order-sync/browser-extension' : 'browser-extension';
-  $('#ext-folder').replaceChildren('Select ', folder, id === 'lin' ? '.' : ' in the extracted folder.');
+  for (const os of ['win', 'lin']) {
+    $('#pane-' + os).inert = id !== os;
+    $('[data-folder="' + os + '"]').inert = id !== os;
+  }
 }
 for (const button of all('[data-os]')) button.addEventListener('click', () => showSetup(button.dataset.os));
 function setupFromHash() {
@@ -80,13 +95,14 @@ function setupFromHash() {
 if (linux) {
   $('#primary').href = $('#pane-lin a').href;
   $('#primary span').textContent = 'Download for Linux';
-  showSetup('lin');
 }
+showSetup(linux ? 'lin' : 'win');
 setupFromHash();
 window.addEventListener('hashchange', setupFromHash);
 
 // Each pre contains the original Markdown, with a span for each source line.
 const replay = $('#replay');
+reserveLines('#trace-label', ['Trace fields', 'Stop trace']);
 const status = $('#said');
 const orders = all('.order');
 let active = orders[0];
@@ -100,11 +116,15 @@ const hints = {
   items: 'Each list follows the item order on the packing slip.'
 };
 
+const fieldPrompt = $('#said').textContent;
+const selected = (button) => button.textContent + ' selected. Choose a field on the slip.';
+reserveLines('#said', [fieldPrompt, ...Object.values(hints), ...Array.from(all('[data-order]'), selected)]);
+
 function stopTrace() {
   clearTimeout(timer);
   timer = undefined;
-  replay.querySelector('span').textContent = 'Trace fields';
-  replay.querySelector('use').setAttribute('href', 'rfs-icons.svg#rfs-i-play');
+  $('#trace-label').textContent = 'Trace fields';
+  replay.removeAttribute('data-running');
 }
 function highlight(field) {
   for (const button of active.querySelectorAll('.sf')) {
@@ -121,19 +141,21 @@ function highlight(field) {
   else {
     const line = first.getBoundingClientRect();
     const box = note.getBoundingClientRect();
-    if (line.top < box.top + 6 || line.bottom > box.bottom - 6) note.scrollTop = 0;
+    if (line.top < box.top + 6 || line.bottom > box.bottom - 6) {
+      note.scrollTop += line.top - box.top - 12;
+    }
   }
-  status.textContent = hints[key] || 'Select a field on the slip to trace its value.';
+  status.textContent = hints[key] || fieldPrompt;
 }
 for (const button of all('[data-order]')) {
   button.addEventListener('click', () => {
     stopTrace();
     press('[data-order]', button);
     active = orders[Number(button.dataset.order)];
-    for (const order of orders) order.hidden = order !== active;
+    for (const order of orders) order.inert = order !== active;
     highlight(null);
     $('#save-note').href = 'samples/' + active.querySelector('.file-name').textContent;
-    status.textContent = button.textContent + ' selected. Choose a field on the slip.';
+    status.textContent = selected(button);
   });
 }
 for (const field of all('.sf')) {
@@ -151,8 +173,8 @@ replay.addEventListener('click', () => {
     if (index === fields.length) return stopTrace();
     timer = setTimeout(next, 1350);
   }
-  replay.querySelector('span').textContent = 'Stop trace';
-  replay.querySelector('use').setAttribute('href', 'rfs-icons.svg#rfs-i-pause');
+  $('#trace-label').textContent = 'Stop trace';
+  replay.setAttribute('data-running', '');
   next();
 });
 function motionPreference() {
@@ -164,18 +186,22 @@ reduced.addEventListener('change', motionPreference);
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopTrace(); });
 
 let messageTimeout;
+let copyAttempt = 0;
 async function copy(source, label, ending = '') {
+  const attempt = ++copyAttempt;
   const message = document.createElement('div');
   try {
     await navigator.clipboard.writeText(source.textContent + ending);
     message.textContent = '[ok] ' + label + ' copied.';
     message.className = 'rfs-toast is-ok';
   } catch {
+    if (attempt !== copyAttempt || source.closest('[inert]')) return;
     const selection = window.getSelection();
     selection.selectAllChildren(source);
-    message.textContent = '[!] Copy unavailable. Use your browser to copy the selected text.';
+    message.textContent = '[!] Use your browser to copy the selected text.';
     message.className = 'rfs-toast is-warn';
   }
+  if (attempt !== copyAttempt) return;
   clearTimeout(messageTimeout);
   $('#rfs-toast').replaceChildren(message);
   messageTimeout = setTimeout(() => message.remove(), 4500);

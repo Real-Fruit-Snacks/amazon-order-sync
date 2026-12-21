@@ -2,7 +2,7 @@
 [hidden], :root[data-theme="dark"] .only-light, :root[data-theme="light"] .only-dark { display: none !important }
 html { overflow: clip; color-scheme: dark }
 html[data-theme="light"] { color-scheme: light }
-body { margin: 0; color: var(--rfs-text); background: var(--rfs-bg); font: 480 1rem/1.55 var(--rfs-font-sans) }
+body { container: site / inline-size; overflow-wrap: anywhere; margin: 0; color: var(--rfs-text); background: var(--rfs-bg); font: 480 1rem/1.55 var(--rfs-font-sans) }
 a { color: var(--rfs-steel-ink); text-decoration-thickness: 1px; text-underline-offset: .19em }
 a:not(.rfs-btn):hover { color: var(--rfs-beacon-ink) }
 input, select, button, textarea { font: inherit; color: inherit }
@@ -33,7 +33,7 @@ p, li { text-wrap: pretty }
 .brand { gap: .72rem; font-size: 1.18rem; letter-spacing: -.02em; margin-inline-end: auto; flex-shrink: 0 }
 .brand img { width: 2.375rem; height: 2.375rem }
 .site-header nav { gap: clamp(.9rem, 3vw, 2.7rem); font-size: .91rem }
-.site-header nav a { gap: .34rem }
+.site-header nav a { gap: .34rem; min-width:44px; justify-content:center }
 .site-header nav .rfs-icon { width: 1rem; height: 1rem; color: var(--rfs-mute) }
 .icon-button { display: inline-grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; background: var(--rfs-surface); border: 1px solid var(--rfs-line) }
 .icon-button:hover { border-color: var(--rfs-line-strong); background: var(--rfs-raised) }
@@ -53,7 +53,7 @@ footer { border-top: 1px solid var(--rfs-line); padding-block: 1.75rem; font-siz
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal }
   .icon-button { transition: border-color var(--rfs-dur-fast), background-color var(--rfs-dur-fast) }
 }
-@media (max-width:55rem) {
+@container site (max-width:55em) {
   .site-header nav .wide { display: none }
   .header-inner { min-height: 4rem; gap: .875rem }
   .brand { font-size: 1.08rem; gap: .56rem }
@@ -62,7 +62,7 @@ footer { border-top: 1px solid var(--rfs-line); padding-block: 1.75rem; font-siz
   .footer-inner { gap: .22rem 1.25rem }
   .footer-inner > :first-child { width: 100% }
 }
-@media (max-width:29rem) {
+@container site (max-width:29em) {
   .site-header nav .medium { display: none }
   .wrap { width: calc(100% - 2rem) }
   .header-inner { gap: .6rem }
@@ -100,6 +100,7 @@ footer { border-top: 1px solid var(--rfs-line); padding-block: 1.75rem; font-siz
 .studio { border:1px solid var(--rfs-line); background:var(--rfs-surface); border-radius:10px; margin-top:2rem }
 .studio-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; padding:1.2rem }
 #replay { min-width:9.65rem; min-height:44px }
+#replay:not([data-running]) rect, #replay[data-running] use { display:none }
 .switches { display:flex; flex-wrap:wrap; gap:.5rem }
 .switches button { font-size:.94rem; font-weight:700; border:1px solid var(--rfs-line); padding:.48rem 1rem; background:var(--rfs-bg) }
 .switches button:hover { background:var(--rfs-raised); border-color:var(--rfs-line-strong) }
@@ -107,7 +108,7 @@ footer { border-top: 1px solid var(--rfs-line); padding-block: 1.75rem; font-siz
 .studio { --pad:clamp(1rem,2.55vw,2rem); overflow:clip }
 .studio-head,.studio-foot { padding:1.05rem var(--pad); gap:.88rem; border-bottom:1px solid var(--rfs-line) }
 .studio-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; border-top:1px solid var(--rfs-line); border-bottom:none }
-.studio-foot p { color:var(--rfs-mute); font-size:.96rem; max-width:52ch; overflow-wrap:anywhere }
+.studio-foot .hint { flex:1 1 18rem; color:var(--rfs-mute); font-size:.96rem; overflow-wrap:anywhere }
 .studio .actions { gap:.6rem }
 .studio .actions .rfs-btn { min-height:44px }
 .order {
@@ -115,7 +116,7 @@ footer { border-top: 1px solid var(--rfs-line); padding-block: 1.75rem; font-siz
   background:linear-gradient(125deg in oklab,color-mix(in oklab,var(--rfs-steel) 19%,var(--rfs-bg)),var(--rfs-bg) 63%);
 }
 .slip {
-  display:flex; flex-direction:column; gap:.18rem; align-self:start;
+  display:flex; flex-direction:column; gap:.18rem; align-self:stretch;
   background:var(--rfs-surface); border:1px solid var(--rfs-line-strong); border-radius:6px;
   padding:.8rem; min-width:0;
 }
@@ -190,33 +191,38 @@ dl div:first-child { padding-top:0; border:none }
 dt { font-weight:700 }
 dd { margin:0; color:var(--rfs-mute) }
 #rfs-toast:empty { display:none }
+/* Copy feedback is one short status. Never intercept the next tap or
+   scroll a fading message inside its own region. */
+#rfs-toast { overflow:visible }
+#rfs-toast .rfs-toast { pointer-events:none; overflow-wrap:anywhere; transition:none }
 @media (prefers-reduced-motion:no-preference) {
   .switches button,.sf { transition:border-color var(--rfs-dur-fast),background-color var(--rfs-dur-fast) }
 }
-@media (max-width:67rem) {
+@container site (max-width:67em) {
   .intro { width:54% }
   .benefits article { padding-inline-end:0 }
   .tree-list li { grid-template-columns:1fr; gap:.25rem }
   .order { gap:1.1rem; padding:1.1rem; grid-template-columns:minmax(19.5rem,.93fr) minmax(0,1.07fr) }
   .file .note { font-size:.8rem; padding:1rem }
-  .studio-foot p { flex-basis:100% }
+  .studio-foot .hint { flex-basis:100% }
 }
-@media (max-width:56rem) {
+@container site (max-width:56em) {
   .hero-inner { min-height:28rem }
   .intro { padding-block:2.4rem; width:59%; max-width:26.25rem }
   .intro .actions { gap:.45rem }
   .intro .actions .rfs-btn { padding-inline:.75rem }
-  .sky { inset-inline-start:calc(50% - var(--hero-width) * .3); width:calc(var(--hero-width) * 1.12) }
-  .sky .parcel { max-width:46%; object-position:center bottom; height:90%; top:6% }
+  .sky { inset-inline-start:calc(50% - var(--hero-width) * .3); width:calc(var(--hero-width) * .93);
+    mask-image:linear-gradient(to right in oklab,transparent 14%, #000 55% 92%,transparent) }
+  .sky .parcel { left:60%; max-width:55%; object-position:center bottom; height:90%; top:6% }
   .benefits article { display:block }
   .benefits article+article { padding-inline-start:1rem }
   .benefits h3 { margin:.4rem 0 }
 }
-@media (max-width:45rem) {
+@container site (max-width:45em) {
   .hero { display:flex; flex-direction:column-reverse }
   .hero-inner { display:block; min-height:0 }
   .sky { position:relative; width:100%; align-self:center; inset:auto; height:clamp(16rem,71vw,26rem); mask-image:linear-gradient(to bottom in oklab,transparent,#000 17% 96%,transparent) }
-  .sky .parcel { top:0; width:100%; height:100%; max-width:none; object-position:center center }
+  .sky .parcel { top:0; left:50%; width:100%; height:100%; max-width:none; object-position:center center }
   .intro { width:100%; padding:2.3rem 0 .75rem }
   .intro h1 { margin:1.1rem 0 1rem; font-size:clamp(3.5rem,17.2vw,6.2rem) }
   .lead { max-width:none; font-size:1.13rem }
@@ -231,7 +237,7 @@ dd { margin:0; color:var(--rfs-mute) }
   .steps,.features,.installer,.duo { grid-template-columns:minmax(0,1fr) }
   .tree-list li { grid-template-columns:9rem 1fr }
 }
-@media (max-width:51rem) {
+@container site (max-width:51em) {
   .order { grid-template-columns:minmax(0,1fr); padding:var(--pad) }
   .file { height:auto; min-height:0; grid-template-rows:auto auto }
   .file .note { min-height:0; height:24rem }
@@ -239,7 +245,7 @@ dd { margin:0; color:var(--rfs-mute) }
   .sf { padding:.37rem .52rem }
   .steps { grid-template-columns:minmax(0,1fr) }
 }
-@media (max-width:36rem) {
+@container site (max-width:36em) {
   .studio-head { padding:1rem }
   .studio .switches { width:100%; gap:.4rem }
   .switches button { flex:1 1 auto; font-size:.89rem; padding:.4rem .47rem }
@@ -255,7 +261,7 @@ dd { margin:0; color:var(--rfs-mute) }
   .rfs-code-head { gap:.5rem }
   dl div { grid-template-columns:1fr; gap:.3rem }
 }
-@media (max-width:25rem) {
+@container site (max-width:25em) {
   .intro .actions,.studio .actions { display:grid; grid-template-columns:1fr }
   .brand { font-size:.95rem; gap:.36rem; flex-shrink:1; line-height:1.15 }
   .brand img { width:1.78rem; height:1.78rem }
@@ -265,6 +271,84 @@ dd { margin:0; color:var(--rfs-mute) }
   .order { padding:.64rem }
   .studio .switches button { font-size:.86rem }
 }
+/* A single grid shares row heights between receipts. The same rows are
+   used for every order, regardless of the number of items or wrapped lines. */
+.samples, .installers, .variants { display:grid; grid-template-columns:minmax(0,1fr); min-width:0 }
+.variants > * { grid-area:1/1; min-width:0 }
+.order[inert], .variants > [inert], .installer[inert] { visibility:hidden; pointer-events:none }
+.samples { grid-template-rows:repeat(6,auto) }
+.samples .order { grid-area:1/1/7/2; grid-template-rows:subgrid; row-gap:0 }
+.samples .slip { grid-area:1/1/7/2; display:grid; grid-template-rows:subgrid; grid-template-columns:minmax(0,1fr); align-self:stretch }
+/* Share the Markdown header row too. A long month name may fit on a
+   different line from the shorter names at the same text size. */
+.samples .file { grid-area:1/2/7/3; min-width:0; margin:0; grid-template-rows:subgrid; row-gap:0 }
+.samples .note { grid-row:2/-1 }
+.sf { align-content:start; min-width:0 }
+.s-items { align-self:stretch }
+.installers { grid-template-rows:repeat(3,auto) }
+.installers .installer { grid-area:1/1/4/2; grid-template-rows:subgrid; row-gap:0; align-items:stretch }
+.installer > div { grid-row:1/4; display:grid; grid-template-rows:subgrid; min-width:0; align-items:start }
+.installer > div > p:first-child { grid-row:1/3 }
+.installer .rfs-btn { justify-self:start }
+.installer .rfs-code-card { min-width:0; width:100% }
+.studio .rfs-btn, .studio-head > *, .file-tab > *, .installer :is(code,pre,p), .switches button {
+  max-width:100%; min-width:0; overflow-wrap:anywhere; white-space:normal;
+}
+#replay { width:min(100%,10rem); min-width:0; max-width:100% }
+.installer pre { white-space:pre-wrap }
+/* Keep both installers and the first sample available without JavaScript.
+   Until the selector initializes, only the first panel should paint. */
+@media (scripting:enabled) {
+  .setup:has(#tab-win[aria-pressed="true"]) :is(#pane-lin,[data-folder="lin"]) { visibility:hidden }
+}
+@media (scripting:none) {
+  #theme, #bench .studio-head, #bench .hint, #copy-note, #bench .slip,
+  #bench .interactive, #bench .order[inert], .studio .switches, .studio [data-copy] { display:none }
+  .samples, .samples .order, .samples .file, .installers, .installers .installer,
+  .installer > div, #ext-folder { display:block; height:auto; min-height:0; margin:0 }
+  .samples .note { min-height:0; height:24rem }
+  .installers .installer + .installer { border-top:1px solid var(--rfs-line) }
+  .installers .installer > div + div { margin-top:1.5rem }
+}
+@container site (max-width:51em) {
+  .samples { grid-template-rows:repeat(8,auto) }
+  .samples .order { grid-row:1/9 }
+  .samples .file { grid-area:7/1/9/2; margin-top:var(--pad) }
+}
+@container site (max-width:45em) {
+  .installers { grid-template-rows:repeat(5,auto) }
+  .installers .installer { grid-row:1/6 }
+  .installer > div + div { grid-row:4/6; margin-top:1.5rem }
+  .installer > div + div > p:first-child { grid-row:auto }
+}
+@container site (max-width:36em) {
+  #bench .switches { grid-template-columns:minmax(0,1.25fr) minmax(0,.88fr) minmax(0,1fr) }
+}
+@container site (max-width:25em) {
+  .intro .actions, .studio .actions { grid-template-columns:minmax(0,1fr) }
+}
+@container site (max-width:20em) {
+  .site-header nav { display:none }
+  .header-inner { min-height:0; padding-block:.4rem }
+  .brand { min-width:0; font-size:.84rem }
+  .brand img { flex:none; width:1.35rem; height:1.35rem }
+  .studio-head, .studio-foot { padding:.65rem }
+  #bench .switches, .s-row { grid-template-columns:minmax(0,1fr) }
+  .s-row button:last-child { text-align:left }
+  .switches > button { flex:1 1 100% }
+  .intro h1 { font-size:17vw }
+  .sky { height:75vw }
+  .benefits article { grid-template-columns:minmax(0,1fr) }
+  .benefits article > * { grid-column:1 }
+  .installer, .steps, .features { padding-inline:.55rem }
+  .rfs-code-head, .installer pre { padding:.55rem }
+  h2 { font-size:1.54rem }
+  .intro .actions .rfs-btn { padding-inline:.4rem; white-space:normal; min-width:0 }
+}
+@media print {
+  .order[inert], .variants > [inert], .installer[inert] { display:none }
+}
+
 @media (forced-colors:none) {
   :is(button, .switches button, .rfs-btn):disabled {
     color:var(--rfs-mute); background:var(--rfs-raised);

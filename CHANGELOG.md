@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.1.1] — 2026-12-21
+
+- Switching dashboard views, selecting a month and showing older reviews keep nearby controls in place. The header and order details wrap at larger text sizes.
+- Copying a review twice restores the button label after the last click. The dashboard reports when the browser blocks copying.
+- The extension reserves space for instructions, progress and recent activity. After a connection check, keyboard focus returns to the available action.
+- The sample orders, screenshots and setup steps share a stable layout. Both installers are available with JavaScript off. The project cover includes a still image for readers who prefer reduced motion.
+
 ## [3.1.0] — 2026-12-14
 
 - A new parcel and receipt icon identifies the tray, dashboard, browser extension and project page. The Windows executable now includes its icon and version resources.

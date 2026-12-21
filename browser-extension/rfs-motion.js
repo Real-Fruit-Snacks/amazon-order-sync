@@ -1,4 +1,4 @@
-/* RFS Cyclorama Dawn Drop-In Motion Controller (v3.1.2, zero dependencies).
+/* RFS Cyclorama Dawn Drop-In Motion Controller (v3.3.2, zero dependencies).
    Progressive enhancement for:
    - [data-rfs-radio-jump]  : 60fps compositor ballistic arc for Reticle Jump & Aperture Hop radios
    - [data-rfs-segmented]   : Sliding segmented cue bar indicator sync
@@ -6,7 +6,7 @@
    - [data-rfs-arm]         : Two-stage destructive confirmation latch (keyboard + pointer safe)
    - [data-rfs-led-ladder]  : 20-cell hardware Patch-Bay LED progress bar controller
    - [data-rfs-icon-click]  : Opt-in click micro-animations on Cyclorama Precision Silkscreen icons
-   - .rfs-progress-ring     : Fallback MutationObserver for browsers without typed CSS attr() */
+   - native progress       : Follow the browser's position and completion state */
 (() => {
   "use strict";
 
@@ -165,6 +165,25 @@
     input.addEventListener("input", sync);
   };
 
+  // Keep the target large enough for every label at the current width and
+  // type size. Empty measuring spans carry no text into copy or live regions.
+  const reserveLabel = (target, ...alternatives) => {
+    const slot = document.createElement("span");
+    slot.className = "rfs-label-slot";
+    const labels = new Set([target.textContent, ...alternatives]);
+    const current = document.createElement("span");
+    current.textContent = target.textContent;
+    slot.append(current);
+    for (const value of labels) {
+      const measure = document.createElement("span");
+      measure.setAttribute("aria-hidden", "true");
+      measure.dataset.measure = value;
+      slot.append(measure);
+    }
+    target.replaceChildren(slot);
+    return current;
+  };
+
   // ---- 4. Two-Stage Armed Destructive Latch ----
   const initArmedLatch = (btn) => {
     if (btn.dataset.rfsArmBound) return;
@@ -172,6 +191,7 @@
     const idleLabel = btn.dataset.armIdle || btn.textContent.trim();
     const armedLabel = btn.dataset.armConfirm || "[!] Confirm Action";
     const doneLabel = btn.dataset.armDone || "[ok] Completed";
+    const label = reserveLabel(btn, armedLabel, doneLabel);
     const timeoutMs = Number(btn.dataset.armTimeout || 3000);
     let timer = 0;
 
@@ -182,18 +202,18 @@
       clearTimeout(timer);
       if (state === "idle") {
         btn.dataset.armed = "armed";
-        btn.textContent = armedLabel;
+        label.textContent = armedLabel;
         timer = setTimeout(() => {
           btn.dataset.armed = "idle";
-          btn.textContent = idleLabel;
+          label.textContent = idleLabel;
         }, timeoutMs);
       } else if (state === "armed") {
         btn.dataset.armed = "done";
-        btn.textContent = doneLabel;
+        label.textContent = doneLabel;
         btn.dispatchEvent(new CustomEvent("rfs:armed-confirm", { bubbles: true }));
         timer = setTimeout(() => {
           btn.dataset.armed = "idle";
-          btn.textContent = idleLabel;
+          label.textContent = idleLabel;
         }, 1600);
       }
     });
@@ -249,24 +269,21 @@
     setLadder(el, initVal === "indeterminate" ? null : Number(initVal ?? 68));
   };
 
-  // ---- 6. Native <progress class="rfs-progress-ring"> Value Sync ----
-  const syncRing = (el) => {
-    const raw = el.getAttribute("value");
-    if (raw === null) {
-      el.style.removeProperty("--rfs-ring-val");
-    } else {
-      const max = parseFloat(el.getAttribute("max")) || 100;
-      const pct = Math.max(0, Math.min(100, (parseFloat(raw) / max) * 100));
-      el.style.setProperty("--rfs-ring-val", String(pct));
-    }
+  // ---- 6. Native progress. position honors fractional values, max and its default of 1. ----
+  const syncProgress = (el) => {
+    const position = el.position;
+    el.toggleAttribute("data-rfs-complete", position === 1);
+    if (!el.classList.contains("rfs-progress-ring")) return;
+    if (position < 0) el.style.removeProperty("--rfs-ring-val");
+    else el.style.setProperty("--rfs-ring-val", String(position * 100));
   };
 
-  const initRing = (el) => {
-    if (el.dataset.rfsRingBound) return;
-    el.dataset.rfsRingBound = "1";
-    syncRing(el);
+  const initProgress = (el) => {
+    if (el.dataset.rfsProgressBound) return;
+    el.dataset.rfsProgressBound = "1";
+    syncProgress(el);
     if ("MutationObserver" in window) {
-      const mo = new MutationObserver(() => syncRing(el));
+      const mo = new MutationObserver(() => syncProgress(el));
       mo.observe(el, { attributes: true, attributeFilter: ["value", "max"] });
     }
   };
@@ -590,7 +607,8 @@
   function initCopyText(button) {
     if (boundControls.has(button)) return;
     boundControls.add(button);
-    const label = button.querySelector("[data-rfs-copy-label]");
+    const host = button.querySelector("[data-rfs-copy-label]");
+    const label = host && reserveLabel(host, "[ok] Copied", "[x] Copy failed");
     const idle = label?.textContent;
     let timer;
     button.addEventListener("click", async () => {
@@ -628,14 +646,15 @@
     root.querySelectorAll("input[type='range'].rfs-fader, [data-rfs-fader]").forEach(initFader);
     root.querySelectorAll("[data-rfs-arm]").forEach(initArmedLatch);
     root.querySelectorAll("[data-rfs-led-ladder]").forEach(initLedLadder);
-    root.querySelectorAll("progress.rfs-progress-ring").forEach(initRing);
+    root.querySelectorAll("progress:is(.rfs-progress, .rfs-progress-dmx, .rfs-progress-ring)").forEach(initProgress);
     root.querySelectorAll("[data-rfs-icon-click]").forEach(initIconClick);
   };
 
   window.RFS = Object.assign(window.RFS || {}, {
     initMotion,
+    reserveLabel,
     setLadder,
-    syncRing,
+    syncRing: syncProgress,
     getIconMotion,
     triggerIconMotion,
     stopIconMotion,

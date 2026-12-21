@@ -7,8 +7,11 @@
 :root[data-theme=light] { --landscape: url("afterglow-light.png"); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html { overflow: clip; }
 body {
-  width: 384px; max-width: 100vw; margin: 0; padding: 0 18px;
+  height: min(576px, 100vh); display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto; overflow: clip;
+  width: 384px; max-width: 100vw; margin: 0; padding: 0;
   background: var(--rfs-bg); color: var(--rfs-text);
   font: 490 .9375rem/1.45 var(--rfs-font-sans);
   overflow-wrap: anywhere;
@@ -16,7 +19,12 @@ body {
 header, footer, .row, .buttons, a, button {
   display: flex; align-items: center; gap: 10px;
 }
-header { padding-block: 12px; }
+header { padding: 12px 18px; }
+main { container: popup / inline-size; overflow: auto; padding-inline: 18px; scroll-padding-block: 8px; }
+header > *, .row > *, .buttons > *, footer > * { min-width: 0; }
+header img, button svg, #theme { flex-shrink: 0; }
+button { overflow-wrap: anywhere; }
+
 h1, h2, p { margin: 0; }
 h1 { font-size: 1.15rem; line-height: 1.15; letter-spacing: -.036em; }
 h2 { font-size: 1.05rem; letter-spacing: -.02em; }
@@ -29,7 +37,9 @@ button {
 }
 button:hover { color: var(--rfs-steel-ink); background: var(--rfs-raised); border-color: var(--rfs-steel-ink); }
 button:disabled { cursor: wait; }
+#copyLogBtn:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--rfs-focus); outline-offset: 3px; }
+.icon-button svg { width: 22px; height: 22px; }
 .icon-button { margin-left: auto; width: 44px; border-color: var(--rfs-line); }
 :root:not([data-theme=light]) #theme svg:last-child,
 [data-theme=light] #theme svg:first-child { display: none; }
@@ -39,53 +49,79 @@ button:disabled { cursor: wait; }
   padding: 14px 12px 14px 16px;
 }
 .archive::before {
-  content: ""; position: absolute; z-index: -1; inset: 0 -7% 0 36%;
-  background: var(--landscape) center/cover;
-  mask-image: linear-gradient(90deg, transparent, #000 55%);
+  content: ""; position: absolute; z-index: -1; inset: 0 0 0 43%;
+  background: var(--landscape) 67% center/cover;
+  mask-image: linear-gradient(90deg in oklab, transparent 24%, #000 55%);
 }
 .archive .label { color: var(--rfs-steel-ink); font: 600 .72rem/1.4 var(--rfs-font-mono); text-transform: uppercase; letter-spacing: .04em; }
 #count {
   display: block; margin: 5px 0; max-width: 64%;
-  font: 810 2.15rem/1 var(--rfs-font-display); text-transform: uppercase;
+  font: 810 min(2.15rem, 9cqi)/1.2 var(--rfs-font-display); text-transform: uppercase;
 }
-#lastSync { font-size: .84rem; color: var(--rfs-mute); max-width: 56%; }
-.controls { padding: 18px 0; }
+#lastSync { font-size: .84rem; color: var(--rfs-mute); max-width: 56%; min-height: 1lh; }
+.controls { padding: 14px 0; }
 #statusBadge {
-  font: 550 .74rem/1.45 var(--rfs-font-mono); padding: 3px 7px;
+  flex: 0 0 min(16ch, 51%); text-align: center; display: grid; place-items: center; align-self: stretch; font: 550 .74rem/1.45 var(--rfs-font-mono); padding: 3px 7px;
   border-radius: 4px; border: 1px solid var(--rfs-line);
   background: var(--rfs-code-bg); color: var(--rfs-steel-ink);
 }
 #statusBadge[data-state=ok] { color: var(--rfs-signal); }
 #statusBadge[data-state=busy], #statusBadge[data-state=warn] { color: var(--rfs-beacon-ink); }
 #statusBadge[data-state=error] { color: var(--rfs-fault); }
-#hint { margin: 9px 0 14px; font-size: .91rem; color: var(--rfs-mute); }
-#busy { display: block; width: 100%; margin-bottom: 12px; }
-.buttons { gap: 8px; flex-wrap: wrap; }
-.buttons > button { flex: 1 0 auto; }
+/* Every state occupies the same grid. Only its active controls are exposed. */
+.hint { display: grid; margin-top: 7px; font-size: .91rem; color: var(--rfs-mute); }
+.hint p { grid-area: 1 / 1; }
+.hint [inert], #busy[hidden], .buttons button[hidden], #dashboard[hidden] { visibility: hidden; }
+#busy { display: block !important; width: 100%; height: 6px; margin: 6px 0 10px; }
+.buttons { display: grid; gap: 8px; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: stretch; }
+.buttons button, #dashboard { display: flex !important; }
+#syncBtn { grid-area: 1 / 1; }
+#autoSyncBtn { grid-area: 1 / 2; }
+#stopSyncBtn, #retry { grid-area: 1 / 1 / 2 / 3; }
 .buttons .primary { color: var(--rfs-on-primary); border-color: transparent; background: var(--rfs-primary); }
 .buttons .primary:hover { background: var(--rfs-primary-hover); }
 #stopSyncBtn { color: var(--rfs-fault); border-color: currentColor; }
 #stopSyncBtn:hover { color: var(--rfs-on-fault); background: var(--rfs-fault-fill); border-color: transparent; }
 #activity { border-top: 1px solid var(--rfs-line); padding: 8px 0 16px; }
-#copyLogBtn { min-height: 38px; border-color: transparent; background: none; color: var(--rfs-steel-ink); }
-#copyLogBtn:hover, a:hover { color: var(--rfs-beacon-ink); }
+#copyLogBtn { min-height: 44px; width: 8.5rem; max-width: 58%; border-color: transparent; background: none; color: var(--rfs-steel-ink); }
+#copyLogBtn:enabled:hover, a:hover { color: var(--rfs-beacon-ink); }
 #logOutput {
-  max-height: 118px; margin-top: 6px; overflow-y: auto; padding: 9px 11px;
+  height: max(86px, 4.65em + 20px); margin-top: 6px; overflow-y: auto; padding: 9px 11px;
   border: 1px solid var(--rfs-line); border-radius: 6px;
   background: var(--rfs-code-bg); color: var(--rfs-mute);
   font: 450 .75rem/1.55 var(--rfs-font-mono);
 }
+#logOutput:empty::before { content: "Sync activity will appear here."; }
 .log-item + .log-item { margin-top: 6px; }
 .log-item:last-child { color: var(--rfs-text); }
-footer { border-top: 1px solid var(--rfs-line); padding: 6px 0 8px; }
+footer { margin-inline: 18px; border-top: 1px solid var(--rfs-line); padding: 6px 0 8px; }
 a {
   gap: 6px; color: var(--rfs-steel-ink); font-weight: 680;
   min-height: 44px; text-underline-offset: .19em;
 }
-#ver { margin-left: auto; font: 480 .75rem var(--rfs-font-mono); color: var(--rfs-mute); }
+#ver { margin-left: auto; flex: none; font: 480 .75rem var(--rfs-font-mono); color: var(--rfs-mute); }
+@container popup (max-width: 19em) {
+  .archive { padding: 12px; }
+  .archive::before { inset: 0 0 auto auto; width: 42%; aspect-ratio: 2; background-size: contain; background-repeat: no-repeat; mask-image: linear-gradient(90deg in oklab, transparent, #000 50%); }
+  .archive .label { max-width: 57%; }
+  #count { max-width: 100%; min-height: 2lh; display: flex; align-items: center; font-size: 1.6rem; }
+  #lastSync { max-width: 100%; min-height: 2lh; }
+  .controls .row { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #statusBadge { min-height: calc(1lh + 8px); }
+  .buttons { grid-template-columns: minmax(0, 1fr); }
+  #autoSyncBtn { grid-area: 2 / 1; }
+  #stopSyncBtn, #retry { grid-area: 1 / 1 / 3 / 2; }
+  #activity .row { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #copyLogBtn { justify-self: stretch; width: auto; max-width: none; }
+}
+@media (max-width: 368px) {
+  main { padding-inline: 12px; }
+  header { padding-inline: 12px; }
+  footer { margin-inline: 12px; }
+}
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 @media (forced-colors: none) {
-  :is(button, #stopSyncBtn):disabled {
+  :is(button, #stopSyncBtn, #copyLogBtn):disabled {
     color: var(--rfs-mute);
     background: var(--rfs-raised);
     border: 1px dashed var(--rfs-line-strong);

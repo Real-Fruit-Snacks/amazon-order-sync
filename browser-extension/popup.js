@@ -33,7 +33,7 @@ function appendLog(message) {
     line.textContent = message;
     output.appendChild(line);
     while (output.childElementCount > 200) output.firstElementChild.remove();
-    $('activity').hidden = false;
+    $('copyLogBtn').disabled = false;
     if (follow) output.scrollTop = output.scrollHeight;
 }
 
@@ -129,7 +129,7 @@ async function check() {
     const token = ++operation;
     showState('Checking', 'Checking the open tab and the local app…', '', '');
     $('logOutput').replaceChildren();
-    $('activity').hidden = true;
+    $('copyLogBtn').disabled = true;
     tabId = undefined;
     const connection = archive();
     let tab, response, messageFailed = false;
@@ -152,7 +152,7 @@ async function check() {
     } else if (messageFailed) {
         unreachable();
     } else if (tabId === undefined) {
-        showState('Choose a tab', 'On Amazon, open Your Orders and choose a date range. Reopen this extension in that tab.', 'warn', 'retry');
+        showState('Choose a tab', 'On Amazon, open Your Orders. Select dates and reopen this extension.', 'warn', 'retry');
     } else {
         ready();
     }
@@ -212,7 +212,14 @@ async function send(action) {
     }
 }
 
-$('retry').addEventListener('click', check);
+$('retry').addEventListener('click', async () => {
+    await check();
+    // Retry is hidden during the check. Restore keyboard focus unless the
+    // user moved elsewhere while the local app was responding.
+    if (document.activeElement === document.body || document.activeElement === $('retry')) {
+        document.querySelector('.buttons button:not([hidden]):enabled')?.focus({ preventScroll: true });
+    }
+});
 $('syncBtn').addEventListener('click', () => send('trigger_sync'));
 $('autoSyncBtn').addEventListener('click', () => send('start_auto_sync'));
 $('stopSyncBtn').addEventListener('click', () => send('stop_auto_sync'));

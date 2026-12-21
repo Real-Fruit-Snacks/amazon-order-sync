@@ -119,7 +119,7 @@ export function render(orders, notes) {
                 : '<span class="rv">No review yet</span>';
             return `<span class="item"><span class="nm">${esc(it.name)}</span><span class="meta">${esc(it.brand)} · ${esc(it.current_price)} · ${esc(it.asin)}</span>${review}</span>`;
         }).join('');
-        return `<div class="order" data-i="${i}"${i ? ' hidden' : ''}>
+        return `<div class="order" data-i="${i}"${i ? ' inert' : ''}>
 <article class="slip" aria-label="Order ${esc(o.order_id)}, as the extension reads it from your order history">
 <h3 class="paper">Packing slip</h3>
 <button type="button" class="sf s-id" aria-pressed="false" data-f="order_id"><span class="k">Order #</span><span class="v">${esc(o.order_id)}</span><svg class="bars" viewBox="0 0 ${bars.width} 1" preserveAspectRatio="none" aria-hidden="true"><path d="${bars.d}"/></svg></button>

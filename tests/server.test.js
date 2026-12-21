@@ -40,6 +40,8 @@ const SERVER_BIN = process.env.AOS_SERVER_BIN || ['release', 'debug']
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 if (!SERVER_BIN) throw new Error('Build the server first (cargo build --release), or set AOS_SERVER_BIN.');
 const serverCommand = () => [SERVER_BIN, ['serve']];
+const releaseVersion = fs.readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8')
+    .match(/^version\s*=\s*"([^"]+)"/m)[1];
 
 // The extension's fixed ID (the "key" in browser-extension/manifest.json).
 const EXTENSION_ID = 'cikcnmangaegpkglmcfgbfbmknjmdifh';
@@ -181,15 +183,25 @@ after(async () => {
 
 
 
+test('the extension, Windows manifest and website match the server release', async () => {
+    const read = file => fsp.readFile(new URL('../' + file, import.meta.url), 'utf8');
+    const extension = JSON.parse(await read('browser-extension/manifest.json'));
+    const manifest = await read('tray/app.manifest');
+    const page = await read('docs/index.html');
+    assert.equal(extension.version, releaseVersion);
+    assert.equal(manifest.match(/<assemblyIdentity\b[^>]*\bversion="([^"]+)"/)[1], releaseVersion + '.0');
+    assert.equal(page.match(/"softwareVersion"\s*:\s*"([^"]+)"/)[1], releaseVersion);
+});
+
 // Case 3: Sync -> orders -> get-review -> mark-posted roundtrip.
 test('3. sync -> orders -> get-review -> mark-posted roundtrip', async () => {
     const health = await api('/api/health');
     assert.equal(health.body.ok, true);
-    assert.equal(health.body.version, '3.1.0');
+    assert.equal(health.body.version, releaseVersion);
 
     const ordersRes = await api('/api/orders');
     assert.equal(ordersRes.status, 200);
-    assert.equal(ordersRes.body.version, '3.1.0');
+    assert.equal(ordersRes.body.version, releaseVersion);
     assert.equal(ordersRes.body.orders.length, 1);
     const summary = await api('/api/archive-summary');
     assert.equal(summary.status, 200);
@@ -316,7 +328,7 @@ test('6. export.csv and export.json', async () => {
         json.headers.get('content-disposition'),
         /^attachment; filename="amazon-orders-\d{4}-\d{2}-\d{2}\.json"$/
     );
-    assert.equal(json.body.version, '3.1.0');
+    assert.equal(json.body.version, releaseVersion);
     assert.ok(json.body.exported_at);
     const exported = json.body.orders[0].items.find(i => i.asin === ASIN_A);
     assert.equal(exported.name, 'USB-C Cable 2m');
@@ -2827,7 +2839,7 @@ test('77. legacy vine config keys boot clean; no vine shape anywhere', async (t)
     await waitForServer(base77); // boots clean with the legacy keys present
     const health = await fetch(`${base77}/api/health`).then(r => r.json());
     assert.equal(health.ok, true);
-    assert.equal(health.version, '3.1.0');
+    assert.equal(health.version, releaseVersion);
 
     // Seed one order with a $0.00 item — just a price now, never a flag.
     const sync = await fetch(`${base77}/api/sync`, postJson({

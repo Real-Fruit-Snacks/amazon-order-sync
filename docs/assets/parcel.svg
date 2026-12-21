@@ -1,5 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="528" height="448" viewBox="-211 -118 693 588" role="img" aria-labelledby="parcel-title">
 <title id="parcel-title">An order note rising from an open orange and steel parcel over an alpine lake</title>
+<style>
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes aos-lift { from { transform: translateY(38px) } }
+  @keyframes aos-glints { from { opacity: 0 } }
+  .aos-note { animation: aos-lift 720ms cubic-bezier(.16,1,.3,1) 120ms backwards }
+  .aos-spark { animation: aos-glints 360ms ease-out 420ms backwards }
+}
+</style>
 <defs>
   <linearGradient id="box-shine" x2=".85" y2=".36">
     <stop stop-color="#FFF1B9"/><stop offset=".44" stop-color="#FF9C45"/><stop offset="1" stop-color="#EE6121"/>
@@ -24,7 +32,7 @@
     <stop stop-color="#512A22"/><stop offset=".72" stop-color="#0B162D"/>
   </linearGradient>
 </defs>
-<g transform="translate(8 -5)" stroke-linejoin="round">
+<g class="aos-parcel" transform="translate(8 -5)" stroke-linejoin="round">
   <ellipse cx="260" cy="390" rx="135" ry="11" fill="#031426" opacity=".6"/>
   <g fill="none" stroke="url(#box-rim)" stroke-width="1.8" opacity=".93">
     <ellipse cx="260" cy="389" rx="181" ry="19"/>
@@ -40,17 +48,19 @@
   <path fill="#BD5526" d="M125 191 258 125 391 191 379 193 258 135 137 193Z"/>
   <!-- A folded sheet sits behind the front walls. -->
   <g transform="translate(184 70) rotate(-6 75 98)">
-    <path fill="#102541" d="M-5 5H109L154 50V191H-5Z"/>
-    <path fill="#75A8C4" d="M-2 2H111L151 43V186H-2Z"/>
-    <path fill="url(#box-note)" d="M1 0H111L151 40V184H1Z"/>
-    <path fill="#8EBADA" d="M111 0 151 40V58L104 45Z"/>
-    <path fill="#C6E8F8" d="M111 0V40H151Z"/>
-    <path fill="#F5FFFF" d="M111 0 116 35 151 40H111Z"/>
-    <path fill="#1F547A" d="M22 27H84V37H22Z"/>
-    <path fill="#F06E2B" d="M22 54H50V68H22Z"/>
-    <path fill="#194467" d="M58 55H125V63H58ZM22 80H126V88H22ZM22 100H97V108H22Z"/>
-    <path fill="#82B7D2" d="M22 120H125V124H22Z"/>
-    <path fill="#1F547A" d="M22 137H26V159H22ZM29 137H36V159H29ZM40 137H43V159H40ZM47 137H52V159H47ZM56 137H59V159H56ZM62 137H72V159H62ZM76 137H80V159H76ZM84 137H90V159H84ZM93 137H96V159H93Z"/>
+    <g class="aos-note">
+      <path fill="#102541" d="M-5 5H109L154 50V191H-5Z"/>
+      <path fill="#75A8C4" d="M-2 2H111L151 43V186H-2Z"/>
+      <path fill="url(#box-note)" d="M1 0H111L151 40V184H1Z"/>
+      <path fill="#8EBADA" d="M111 0 151 40V58L104 45Z"/>
+      <path fill="#C6E8F8" d="M111 0V40H151Z"/>
+      <path fill="#F5FFFF" d="M111 0 116 35 151 40H111Z"/>
+      <path fill="#1F547A" d="M22 27H84V37H22Z"/>
+      <path fill="#F06E2B" d="M22 54H50V68H22Z"/>
+      <path fill="#194467" d="M58 55H125V63H58ZM22 80H126V88H22ZM22 100H97V108H22Z"/>
+      <path fill="#82B7D2" d="M22 120H125V124H22Z"/>
+      <path fill="#1F547A" d="M22 137H26V159H22ZM29 137H36V159H29ZM40 137H43V159H40ZM47 137H52V159H47ZM56 137H59V159H56ZM62 137H72V159H62ZM76 137H80V159H76ZM84 137H90V159H84ZM93 137H96V159H93Z"/>
+    </g>
   </g>
   <path fill="#0A1E35" d="M125 191 258 252 391 191V309L258 373 125 309Z"/>
   <path fill="url(#box-sunset)" d="M125 191 258 252V371L125 309Z"/>
@@ -71,7 +81,7 @@
   <path fill="#5BA0D0" d="M296 286 257 249 323 266 430 225Z"/>
   <path fill="#FFCE81" d="M148 272 187 290V296L148 278ZM148 284 172 295V301L148 290Z"/>
   <path fill="#9FD2EE" d="M349 294 356 280 363 287 358 289V304L354 306V291ZM364 287 371 273 378 280 373 282V297L369 299V284Z"/>
-  <g fill="#FFF7CC"><path d="M354 83 357 94 368 97 357 100 354 111 351 100 340 97 351 94Z"/>
+  <g class="aos-spark" fill="#FFF7CC"><path d="M354 83 357 94 368 97 357 100 354 111 351 100 340 97 351 94Z"/>
     <path d="M137 122 139 130 147 132 139 134 137 142 135 134 127 132 135 130Z"/>
     <path d="M407 158 408.5 164 415 166 408.5 168 407 174 405.5 168 399 166 405.5 164Z"/>
   </g>

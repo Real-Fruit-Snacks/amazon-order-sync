@@ -153,6 +153,7 @@ async function setupLogin() {
 // resolves when the run finishes (like sync-now).
 async function reviewCheckNow() {
   if (state.reviewCheckBusy) return;
+  const fromButton = document.activeElement?.id === 'reviewCheckBtn';
   state.reviewCheckBusy = true;
   renderAll();
   try {
@@ -182,7 +183,14 @@ async function reviewCheckNow() {
     showNotice('Review check failed (' + e.message + ')');
   } finally {
     state.reviewCheckBusy = false;
-    await load();
+    // Both renders replace the button. Restore the keyboard position unless
+    // the user moved away. A failed refresh must also clear the busy label.
+    const restore = fromButton && state.tab === 'sync' && document.activeElement === document.body;
+    const refreshed = await load();
+    if (!refreshed && state.tab === 'sync') renderAll();
+    if (restore && state.tab === 'sync' && document.activeElement === document.body) {
+      document.querySelector(refreshed ? '#reviewCheckBtn' : '#error button')?.focus();
+    }
   }
 }
 
@@ -454,11 +462,13 @@ async function load() {
     state.showOlder = false;
     hideError();
     renderAll();
+    return true;
   } catch (e) {
     showError('Could not read the notes. Start Amazon Order Sync on this computer and try again.');
     const retry = el('button', 'btn', 'Try again');
     retry.addEventListener('click', () => { retry.disabled = true; load(); });
     document.getElementById('error').appendChild(retry);
+    return false;
   } finally {
     loading.hidden = true;
   }
@@ -558,30 +568,38 @@ function autoGrow(ta) {
   ta.style.height = ta.scrollHeight + 'px';
 }
 
-async function copyReview(btn, item) {
-  const text = item.reviewTitle
-    ? item.reviewTitle + '\n\n' + item.reviewText
-    : item.reviewText;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = el('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    const old = btn.textContent;
-    btn.textContent = 'Copied!';
-    setTimeout(() => { btn.textContent = old; }, 1500);
-  } catch (e) {
-    btn.textContent = 'Copy failed';
-    setTimeout(() => { btn.textContent = 'Copy review'; }, 1500);
-  }
+function enableCopy(btn, readText) {
+  const label = btn.textContent;
+  let attempt = 0, timer;
+  btn.setAttribute('aria-live', 'polite');
+  btn.addEventListener('click', async () => {
+    const current = ++attempt;
+    clearTimeout(timer);
+    let copied = false;
+    try {
+      const text = readText();
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } else {
+        const ta = el('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        try {
+          ta.select();
+          copied = document.execCommand('copy');
+        } finally {
+          ta.remove();
+          btn.focus({ preventScroll: true });
+        }
+      }
+    } catch { /* Permission denied or clipboard unavailable. */ }
+    if (current !== attempt) return;
+    btn.textContent = copied ? 'Copied' : 'Copy failed';
+    timer = setTimeout(() => { btn.textContent = label; }, 1500);
+  });
 }
 
 // v1.6.1 (§17.3): STOP SYNC — abort the active headless run (either mode).
@@ -635,6 +653,7 @@ function renderOverview(root) {
   // Export strip: plain links; the server sets Content-Disposition so the
   // browser downloads the files directly.
   const exportBar = el('div', 'export-bar');
+  exportBar.setAttribute('role', 'group');
   exportBar.setAttribute('aria-label', 'Order files');
   const csvLink = el('a', 'quiet-link', 'CSV');
   csvLink.setAttribute('aria-label', 'Export orders as CSV');
@@ -662,7 +681,7 @@ function renderOverview(root) {
     const files = Array.from(fileInput.files || []);
     if (!files.length) return;
     importBtn.disabled = true;
-    importBtn.textContent = 'Importing…';
+    importBtn.replaceChildren(icon('upload'), 'Importing…');
     try {
       const payload = [];
       for (const f of files) payload.push({ name: f.name, content: await f.text() });
@@ -984,14 +1003,23 @@ function renderOverview(root) {
   function drawChart() {
     const amounts = values.map(bucket => bucket.get(currency.value) || 0);
     const peak = Math.max(...amounts.map(Math.abs), 0.01);
+    // Reserve the tallest label/value pair. Selection changes neither the
+    // chart position nor the size of its buttons.
+    const readings = months.map((month, i) => {
+      const row = el('span', 'chart-reading');
+      row.append(el('span', null, month.label + ' ' + month.year),
+        el('strong', null, formatCurrency(amounts[i], currency.value)));
+      row.inert = true;
+      return row;
+    });
+    info.replaceChildren(...readings);
     const choose = i => {
       selected = i;
       Array.from(chart.children).forEach((col, j) => {
         col.setAttribute('aria-pressed', String(i === j));
         col.tabIndex = i === j ? 0 : -1;
       });
-      info.replaceChildren(el('span', null, months[i].label + ' ' + months[i].year),
-        el('strong', null, formatCurrency(amounts[i], currency.value)));
+      readings.forEach((row, j) => { row.inert = i !== j; });
     };
     chart.replaceChildren();
     months.forEach((m, i) => {
@@ -1639,7 +1667,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
 
   // REGENERATE — new AI draft at the chosen rating; the card updates in
   // place. Disabled with a busy label while the request is in flight.
-  const regenBtn = el('button', 'btn', 'Regenerate');
+  const regenBtn = el('button', 'btn regenerate', 'Regenerate');
   regenBtn.type = 'button';
   if (!item.asin) regenBtn.disabled = true;
   // v1.3.0 per-card tone; v1.4.0: smart default = best-performing tone,
@@ -1680,12 +1708,11 @@ function renderReviewCard(order, item, bulkSlot, index) {
   actions.appendChild(toneSel);
   actions.appendChild(regenBtn);
 
-  const copyBtn = el('button', 'btn', 'Copy review');
+  const copyBtn = el('button', 'btn copy-review', 'Copy review');
   copyBtn.type = 'button';
-  copyBtn.addEventListener('click', () => copyReview(copyBtn, {
-    reviewTitle: titleInput.value,
-    reviewText: textInput.value
-  }));
+  enableCopy(copyBtn, () => titleInput.value
+    ? titleInput.value + '\n\n' + textInput.value
+    : textInput.value);
   actions.appendChild(copyBtn);
 
   if (item.asin) {
@@ -1998,9 +2025,14 @@ function renderSync(root) {
     });
     actions.appendChild(startBtn);
 
-    const rcBtn = el('button', 'btn', state.reviewCheckBusy ? 'Checking…' : 'Review check now');
+    const rcBtn = el('button', 'btn');
     rcBtn.type = 'button';
     rcBtn.id = 'reviewCheckBtn';
+    // Both labels size the same grid cell, even when the longer one wraps.
+    const ready = el('span', null, 'Review check now');
+    const busy = el('span', null, 'Checking…');
+    (state.reviewCheckBusy ? ready : busy).inert = true;
+    rcBtn.append(ready, busy);
     rcBtn.disabled = loginBlocked || state.reviewCheckBusy || state.syncNowBusy;
     if (loginBlocked) rcBtn.title = 'Choose Set up login on Overview first';
     rcBtn.addEventListener('click', reviewCheckNow);
@@ -2104,7 +2136,7 @@ function renderSync(root) {
   const copyLogBtn = el('button', 'chip', 'Copy');
   copyLogBtn.type = 'button';
   copyLogBtn.id = 'logCopyBtn';
-  copyLogBtn.addEventListener('click', async () => {
+  enableCopy(copyLogBtn, () => {
     const b = document.getElementById('logBox');
     const parts = [];
     if (b) {
@@ -2115,13 +2147,7 @@ function renderSync(root) {
         parts.push((lt ? lt.textContent + ' ' : '') + body);
       }
     }
-    try {
-      await navigator.clipboard.writeText(parts.join('\n'));
-      copyLogBtn.textContent = 'Copied';
-    } catch (e) {
-      copyLogBtn.textContent = 'Copy failed';
-    }
-    setTimeout(() => { copyLogBtn.textContent = 'Copy'; }, 1500);
+    return parts.join('\n');
   });
   bar.appendChild(copyLogBtn);
 
@@ -2261,7 +2287,7 @@ function renderAll() {
     (s, o) => s + o.items.filter(i => (!i.posted && !i.beyondCutoff) || i.reviewMissing).length, 0);
   const count = document.getElementById('reviewCount');
   count.textContent = String(pending);
-  count.hidden = pending === 0;
+  count.classList.toggle('zero', pending === 0);
 
   const panels = {
     overview: document.getElementById('panel-overview'),
@@ -2297,13 +2323,27 @@ function tabFromHash() {
 }
 
 const searchInput = document.getElementById('search');
+// Keep rendering immediate even when rapid tab changes would exceed the
+// browser's history limit. Only the last selection needs a shareable URL.
+let historyTimer;
+let lastRouteChange = -Infinity;
+function updateRoute() {
+  const hash = '#/' + state.tab;
+  if (location.hash === hash) return;
+  history.replaceState(null, '', hash);
+  lastRouteChange = performance.now();
+}
+
 function navigate(tab, query = '') {
   state.tab = tab;
   state.query = query;
   searchInput.value = query;
-  if (location.hash !== '#/' + tab) history.replaceState(null, '', '#/' + tab);
   renderAll();
   document.querySelector('.scroll-region').scrollTop = 0;
+  clearTimeout(historyTimer);
+  const wait = 125 - (performance.now() - lastRouteChange);
+  if (wait > 0) historyTimer = setTimeout(updateRoute, wait);
+  else updateRoute();
 }
 
 document.getElementById('tabs').addEventListener('click', e => {

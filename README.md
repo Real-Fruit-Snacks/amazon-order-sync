@@ -3,8 +3,10 @@
 Save Amazon orders as local Markdown notes
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cover-dark.svg">
-  <img src="docs/assets/cover-light.svg" alt="Amazon Order Sync. A receipt rises from an open parcel above an alpine lake." width="100%">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/assets/cover-light.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/cover-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/cover-light.svg">
+  <img src="docs/assets/cover-dark.svg" alt="Amazon Order Sync. A receipt rises from an open parcel above an alpine lake." width="100%">
 </picture>
 
 [Explore a sample order](https://real-fruit-snacks.github.io/amazon-order-sync/#bench) · [Downloads](https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest) · [Install and upgrade](docs/USAGE.md)

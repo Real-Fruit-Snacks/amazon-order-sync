@@ -48,7 +48,9 @@ def main():
             # Crop the sky uniformly. Its left edge must remain behind the title veil.
             sky = landscape.read_text(encoding="utf-8").rstrip()
             # The standard right-hand flock would be clipped on the taller social card.
-            sky = sky.replace('<g class="birds"', '<g class="birds" transform="translate(-668 -40)"', 1)
+            if sky.count('<g class="birds"') != 1:
+                raise ValueError(f"Check the flock in {landscape.name}")
+            sky = sky.replace('<g class="birds"', '<g class="birds" transform="translate(-297 55)"', 1)
             panel.write_text(
                 f'<g transform="translate(60.24 -20.16) scale(1.09)">{sky}</g>\n',
                 encoding="utf-8",
@@ -58,7 +60,8 @@ def main():
             svg = cover.compose(cfg, mode, directory)
             clean = "\n".join(line.rstrip() for line in svg.splitlines()) + "\n"
             output.write_text(clean, encoding="utf-8", newline="\n")
-            print(f"[ok] Wrote {output.name}")
+            cover.render_png(clean, str(output.with_suffix(".png")))
+            print(f"[ok] Wrote {output.name} and its PNG still")
         cover.render_png(cover.compose(cfg, "dark", directory, social=True), str(ASSETS / "social-dark.png"))
         print("[ok] Wrote social-dark.png")
 

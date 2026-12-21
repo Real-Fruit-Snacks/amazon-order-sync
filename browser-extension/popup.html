@@ -32,7 +32,12 @@
         <h2>Order history</h2>
         <span id="statusBadge" role="status">Checking</span>
       </div>
-      <p id="hint">Checking the open tab and the local app…</p>
+      <div class="hint">
+        <p id="hint">Checking the open tab and the local app…</p>
+        <p inert>Save this page or continue through the rest of your order history.</p>
+        <p inert>Reload your Amazon order history, then open the extension again.</p>
+        <p inert>On Amazon, open Your Orders. Select dates and reopen this extension.</p>
+      </div>
       <progress hidden id="busy" class="rfs-progress" aria-label="Sync in progress"></progress>
       <div class="buttons">
         <button id="syncBtn" class="primary" type="button" hidden>
@@ -47,10 +52,10 @@
         </button>
       </div>
     </section>
-    <section id="activity" aria-labelledby="logTitle" hidden>
+    <section id="activity" aria-labelledby="logTitle">
       <div class="row">
         <h2 id="logTitle">Activity</h2>
-        <button id="copyLogBtn" type="button">
+        <button id="copyLogBtn" type="button" disabled>
           <svg class="rfs-icon" aria-hidden="true"><use href="rfs-icons.svg#rfs-i-copy"></use></svg>
           <span aria-live="polite">Copy log</span>
         </button>

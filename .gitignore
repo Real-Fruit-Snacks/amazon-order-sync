@@ -44,8 +44,6 @@ node_modules/
 AGENTS.md
 AGENTS.override.md
 .codex/
-/docs/assets/cover-light.png
-/docs/assets/cover-dark.png
 /docs/assets/social-light.png
 __pycache__/
 *.pyc

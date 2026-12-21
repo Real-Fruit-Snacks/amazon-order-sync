@@ -88,7 +88,7 @@ jobs:
           New-Item -ItemType Directory -Force "$d/docs/assets","$d/docs/fonts" | Out-Null
           Copy-Item docs/*.md "$d/docs"
           Copy-Item docs/fonts/OFL.txt "$d/docs/fonts"
-          Copy-Item docs/assets/cover-*.svg,docs/assets/slip-*.svg,docs/assets/dashboard-*.webp "$d/docs/assets"
+          Copy-Item docs/assets/cover-*.svg,docs/assets/cover-*.png,docs/assets/slip-*.svg,docs/assets/dashboard-*.webp "$d/docs/assets"
           Copy-Item -Recurse docs/samples "$d/docs"
           Copy-Item install.ps1, import-old-notes.ps1, config.example.json, LICENSE, THIRD-PARTY-LICENSES.txt, README.md, CHANGELOG.md $d
           if ((Get-Item "$d/AmazonOrderSync.exe").VersionInfo.ProductVersion -ne '${{ steps.pins.outputs.version }}') { throw 'Version resource missing' }
@@ -274,7 +274,7 @@ jobs:
           mkdir -p dist/amazon-order-sync/docs/{assets,fonts}
           cp docs/*.md dist/amazon-order-sync/docs/
           cp docs/fonts/OFL.txt dist/amazon-order-sync/docs/fonts/
-          cp docs/assets/{cover-*.svg,slip-*.svg,dashboard-*.webp} dist/amazon-order-sync/docs/assets/
+          cp docs/assets/{cover-*.svg,cover-*.png,slip-*.svg,dashboard-*.webp} dist/amazon-order-sync/docs/assets/
           cp -r docs/samples dist/amazon-order-sync/docs/
           tar czf amazon-order-sync-linux.tar.gz -C dist amazon-order-sync
           ls -l amazon-order-sync-linux.tar.gz
