@@ -123,9 +123,14 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: ShellCheck
         # The version in tools/versions.json, from its GitHub release, not whatever the image has.
+        # Update the checksum of the linux.x86_64 archive together with the version.
+        env:
+          SHELLCHECK_SHA256: 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
         run: |
           v=$(jq -r .shellcheck tools/versions.json)
-          curl -fsSL --retry 3 "https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.xz" | tar -xJ
+          curl -fsSL --retry 3 -o shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.xz"
+          echo "$SHELLCHECK_SHA256 *shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf shellcheck.tar.xz && rm shellcheck.tar.xz
           "./shellcheck-v$v/shellcheck" --version
           "./shellcheck-v$v/shellcheck" install.sh
   art:
