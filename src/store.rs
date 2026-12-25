@@ -162,7 +162,7 @@ pub struct Store {
     pub gemini_endpoint: gemini::Endpoint,
     exemplar_cache: Mutex<Option<(i64, Vec<Exemplar>)>>,
     scan: Mutex<ScanCache>,
-    /// Order number -> the note it was last found in.
+    /// Note file name -> where the last walk found it.
     order_files: Mutex<HashMap<String, PathBuf>>,
     listed_asins: Mutex<HashMap<PathBuf, ListedAsins>>,
 }
@@ -223,32 +223,40 @@ impl Store {
     }
 
     pub fn walk_orders(&self) -> Vec<PathBuf> {
-        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        self.walk_orders_with(|path, _| path)
+    }
+
+    fn walk_orders_with<T>(&self, each: impl Fn(PathBuf, &std::fs::DirEntry) -> T) -> Vec<T> {
+        fn walk<T>(dir: &Path, each: &impl Fn(PathBuf, &std::fs::DirEntry) -> T, out: &mut Vec<T>) {
             let Ok(entries) = read_dir_sorted(dir) else { return };
             for e in entries {
                 let Ok(ft) = e.file_type() else { continue };
                 let full = dir.join(e.file_name());
                 if ft.is_dir() {
-                    walk(&full, out);
+                    walk(&full, each, out);
                 } else if ft.is_file() {
-                    out.push(full);
+                    out.push(each(full, &e));
                 }
             }
         }
         let mut out = Vec::new();
-        walk(&self.notes_path.join("Orders"), &mut out);
+        walk(&self.notes_path.join("Orders"), &each, &mut out);
         out
     }
 
     pub fn find_order_file(&self, order_id: &str) -> Option<PathBuf> {
         // A note stays where it was unless someone moved it: look there before walking the archive.
-        if let Some(known) = self.order_files.lock().unwrap().get(order_id).filter(|f| f.is_file()) {
+        // One walk finds the notes of all the other orders too.
+        let target = format!("Order-{}.md", order_id);
+        let mut files = self.order_files.lock().unwrap();
+        if let Some(known) = files.get(&target).filter(|f| f.is_file()) {
             return Some(known.clone());
         }
-        let target = format!("Order-{}.md", order_id);
-        let found = self.walk_orders().into_iter().find(|f| file_name_str(f) == target)?;
-        self.order_files.lock().unwrap().insert(order_id.to_string(), found.clone());
-        Some(found)
+        files.clear();
+        for file in self.walk_orders() {
+            files.entry(file_name_str(&file)).or_insert(file);
+        }
+        files.get(&target).cloned()
     }
 
     /// The notes that may hold `asin`, in walk order. Only notes that are new or changed
@@ -258,11 +266,12 @@ impl Store {
         let mut index = self.listed_asins.lock().unwrap();
         let mut current = HashMap::with_capacity(index.len());
         let mut found = Vec::new();
-        for file in self.walk_orders() {
+        // The size and time come from the folder listing: on Windows that saves opening every note.
+        for (file, md) in self.walk_orders_with(|path, e| (path, e.metadata())) {
             if !file.to_string_lossy().ends_with(".md") {
                 continue;
             }
-            let Ok(md) = std::fs::metadata(&file) else {
+            let Ok(md) = md else {
                 found.push(file);
                 continue;
             };
