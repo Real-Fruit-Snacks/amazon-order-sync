@@ -74,6 +74,7 @@ pub fn is_executable(p: &Path) -> bool {
     {
         use std::os::unix::ffi::OsStrExt;
         let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
+        // SAFETY: `c` is a NUL-terminated string that outlives the call.
         unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
     }
     #[cfg(windows)]
@@ -249,6 +250,7 @@ pub fn is_pid_alive(pid: i64) -> bool {
         if pid > i32::MAX as i64 {
             return false;
         }
+        // SAFETY: kill takes no pointers, and signal 0 only asks whether the process exists.
         let r = unsafe { libc::kill(pid as i32, 0) };
         r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
@@ -491,6 +493,8 @@ fn detached(cmd: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
+        // SAFETY: the closure runs between fork and exec, where only async-signal-safe calls are
+        // allowed. It makes one, setsid, and does not allocate or take a lock.
         unsafe {
             cmd.pre_exec(|| {
                 libc::setsid();
@@ -525,8 +529,11 @@ fn kill_process_group(mut child: Child, wait_for_kill: bool) {
     #[cfg(unix)]
     {
         let _ = wait_for_kill;
+        // SAFETY: kill takes no pointers. The child leads this group (setsid in `detached`), which
+        // lasts while any of its helpers run.
         let r = unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
         if r != 0 {
+            // SAFETY: as above.
             let _ = unsafe { libc::kill(pid as i32, libc::SIGTERM) };
         }
         std::thread::spawn(move || {
@@ -536,6 +543,7 @@ fn kill_process_group(mut child: Child, wait_for_kill: bool) {
                     break;
                 }
                 if Instant::now() >= deadline {
+                    // SAFETY: as above, and try_wait has just said the child is still there.
                     unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
                     let _ = child.wait();
                     break;
@@ -1278,6 +1286,7 @@ impl Headless {
             let _ = k.status();
         }
         #[cfg(unix)]
+        // SAFETY: kill takes no pointers. The pid is the running child's, or that of its group.
         unsafe {
             if libc::kill(-(pid as i32), libc::SIGTERM) != 0 {
                 libc::kill(pid as i32, libc::SIGTERM);

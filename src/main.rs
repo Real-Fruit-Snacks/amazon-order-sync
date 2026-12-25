@@ -1,6 +1,7 @@
 // On Windows the program is a tray app: no console window when it starts
 // from Explorer or the Run key. `serve` attaches to the parent's console.
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![warn(clippy::undocumented_unsafe_blocks)]
 
 mod backfill;
 mod config;
@@ -98,6 +99,7 @@ fn main() {
 /// from a test or the tray) are kept as they are.
 fn attach_console() {
     #[cfg(windows)]
+    // SAFETY: neither call takes a pointer, and the handle is only compared, never used.
     unsafe {
         use windows_sys::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
         let h = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -109,6 +111,8 @@ fn attach_console() {
 
 #[cfg(unix)]
 fn block_signals() -> libc::sigset_t {
+    // SAFETY: `set` is a plain C struct that sigemptyset fills in before anything reads it. The
+    // calls get pointers to it that are valid while they run, and a null old mask is allowed.
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
@@ -148,6 +152,7 @@ pub fn serve_foreground() -> i32 {
     #[cfg(unix)]
     {
         let mut sig: libc::c_int = 0;
+        // SAFETY: `sigset` was filled in by block_signals, and both pointers are to live locals.
         unsafe {
             libc::sigwait(&sigset, &mut sig);
         }
@@ -165,6 +170,8 @@ pub fn serve_foreground() -> i32 {
             }
             std::process::exit(0);
         }
+        // SAFETY: `handler` has the signature Windows expects and, being a function, stays valid
+        // for the life of the process. RUNNING is set before it is registered.
         unsafe {
             SetConsoleCtrlHandler(Some(handler), 1);
         }

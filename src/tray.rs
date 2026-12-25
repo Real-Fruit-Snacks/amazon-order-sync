@@ -264,7 +264,7 @@ struct Tray {
     icon: HICON,
 }
 
-// The window and icon handles are only used through Shell_NotifyIconW, which
+// SAFETY: the window and icon handles are only used through Shell_NotifyIconW, which
 // takes them from any thread.
 unsafe impl Send for Tray {}
 
@@ -279,6 +279,7 @@ fn send_ui(m: UiMsg) {
     INBOX.lock().unwrap().push(m);
     let h = HWND_MAIN.load(Ordering::SeqCst) as HWND;
     if !h.is_null() {
+        // SAFETY: PostMessageW takes no pointers here and fails, without harm, if the window is gone.
         unsafe {
             PostMessageW(h, WM_UI, 0, 0);
         }
@@ -298,6 +299,7 @@ fn port() -> u16 {
 }
 
 fn nid(t: &Tray) -> NOTIFYICONDATAW {
+    // SAFETY: all-zero is a valid NOTIFYICONDATAW: it holds integers, arrays and nullable handles.
     let mut n: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     n.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     n.hWnd = t.hwnd;
@@ -311,6 +313,7 @@ fn add_icon(t: &Tray, tip: &str) {
     n.uCallbackMessage = WM_TRAY;
     n.hIcon = t.icon;
     copy_w(&mut n.szTip, tip);
+    // SAFETY: `n` is a live NOTIFYICONDATAW with its size set, and its strings end in NUL.
     unsafe {
         Shell_NotifyIconW(NIM_ADD, &n);
         n.Anonymous.uVersion = NOTIFYICON_VERSION_4;
@@ -324,6 +327,7 @@ fn set_status(t: &mut Tray, menu_text: &str, tooltip: &str) {
     let mut n = nid(t);
     n.uFlags = NIF_TIP | NIF_SHOWTIP;
     copy_w(&mut n.szTip, &tip);
+    // SAFETY: as in add_icon.
     unsafe {
         Shell_NotifyIconW(NIM_MODIFY, &n);
     }
@@ -345,6 +349,7 @@ fn show_toast(t: &Tray, title: &str, body: &str, kind: Kind) {
         Kind::Warning => NIIF_WARNING,
         Kind::Error => NIIF_ERROR,
     };
+    // SAFETY: as in add_icon.
     unsafe {
         if Shell_NotifyIconW(NIM_MODIFY, &n) == 0 {
             tlog("Toast failed");
@@ -355,6 +360,8 @@ fn show_toast(t: &Tray, title: &str, body: &str, kind: Kind) {
 // Use the embedded multi-size icon group for the taskbar and notifications.
 // LR_SHARED returns a module-lifetime handle managed by Windows.
 fn load_icon(metric: SYSTEM_METRICS_INDEX) -> HICON {
+    // SAFETY: a null module name means this program. The icon names are resource numbers passed as
+    // pointers (MAKEINTRESOURCE), which Windows does not read from.
     unsafe {
         let size = GetSystemMetrics(metric).max(16);
         let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), APP_ICON_ID as *const u16, IMAGE_ICON, size, size, LR_SHARED);
@@ -374,6 +381,8 @@ fn shell_open(target: &str, args: Option<&str>) -> bool {
     let op = w("open");
     let t = w(target);
     let a = args.map(w);
+    // SAFETY: `op`, `t` and `a` are NUL-terminated and outlive the call. The window, the arguments
+    // and the folder may be null.
     let r = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -390,6 +399,7 @@ fn shell_open(target: &str, args: Option<&str>) -> bool {
 fn message_box(text: &str, flags: MESSAGEBOX_STYLE) {
     let t = w(text);
     let c = w("Amazon Order Sync");
+    // SAFETY: both strings are NUL-terminated and outlive the call. The owner window may be null.
     unsafe {
         MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), flags);
     }
@@ -434,6 +444,8 @@ fn startup_enabled() -> bool {
     let val = w(RUN_VALUE);
     let mut buf = vec![0u16; 2048];
     let mut len = (buf.len() * 2) as u32;
+    // SAFETY: the names are NUL-terminated, and `len` is the size of `buf` in bytes, so Windows
+    // cannot write past its end. The value type may be null.
     let r = unsafe {
         RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), val.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len)
     };
@@ -447,6 +459,8 @@ fn startup_enabled() -> bool {
 fn set_startup(enable: bool) {
     let key = w(RUN_KEY);
     let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: `key` is NUL-terminated and `h` is a live local that receives the handle. The class,
+    // security attributes and disposition may be null.
     let r = unsafe {
         RegCreateKeyExW(
             HKEY_CURRENT_USER,
@@ -465,6 +479,8 @@ fn set_startup(enable: bool) {
         return;
     }
     let val = w(RUN_VALUE);
+    // SAFETY: the key above opened, so `h` is valid. `val` and `data` are NUL-terminated and outlive
+    // the calls, and the length passed is the size of `data` in bytes.
     let res = unsafe {
         if enable {
             let data = w(&format!("\"{}\" --autostart", exe_path()));
@@ -478,6 +494,7 @@ fn set_startup(enable: bool) {
             }
         }
     };
+    // SAFETY: `h` is open and not used again.
     unsafe {
         RegCloseKey(h);
     }
@@ -680,6 +697,7 @@ fn quit(hwnd: HWND) {
     if with_tray(|t| std::mem::replace(&mut t.quitting, true)).unwrap_or(true) {
         return;
     }
+    // SAFETY: KillTimer takes no pointers, and `hwnd` is the window that owns the timer.
     unsafe {
         KillTimer(hwnd, TIMER_POLL);
     }
@@ -688,6 +706,7 @@ fn quit(hwnd: HWND) {
     std::thread::spawn(move || {
         // "Quit (stops the server)": an adopted server is stopped too.
         stop_server_blocking();
+        // SAFETY: as in send_ui.
         unsafe {
             PostMessageW(h as HWND, WM_CLOSE, 0, 0);
         }
@@ -700,6 +719,8 @@ fn quit(hwnd: HWND) {
 
 fn show_menu(hwnd: HWND) {
     let (status, sync_enabled) = with_tray(|t| (t.status.clone(), t.sync_enabled && !t.busy && !t.quitting)).unwrap_or_default();
+    // SAFETY: runs on the window's own thread. Each label is NUL-terminated and AppendMenuW copies
+    // it. `pt` is a live local, and the menu is destroyed once, after its last use.
     unsafe {
         let m = CreatePopupMenu();
         let add = |id: usize, text: &str, flags: u32| {
@@ -806,6 +827,7 @@ fn drain_inbox() {
     }
 }
 
+// SAFETY: only Windows calls this, with the window registered in `run` and on that window's thread.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let tc = TASKBAR_CREATED.load(Ordering::SeqCst);
     if tc != 0 && msg == tc {
@@ -868,7 +890,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 pub fn run(args: &[String]) -> i32 {
     // One tray per user session: a second launch opens the dashboard.
     let mname = w(r"Local\AmazonOrderSync.Tray.SingleInstance");
+    // SAFETY: `mname` is NUL-terminated and outlives the call. The security attributes may be null.
     let mutex = unsafe { CreateMutexW(std::ptr::null(), 1, mname.as_ptr()) };
+    // SAFETY: GetLastError has no requirements.
     if !mutex.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         let _ = shell_open(&format!("http://127.0.0.1:{}/", load_settings().port), None);
         return 0;
@@ -879,6 +903,9 @@ pub fn run(args: &[String]) -> i32 {
         tlog(&format!("Unhandled panic: {}", info));
     }));
 
+    // SAFETY: `class`, `title` and `tc` are NUL-terminated and live to the end of the block, as does
+    // `wc`. The window is created, and its messages read, on this thread. All-zero is a valid MSG,
+    // which GetMessageW fills in before it is used.
     unsafe {
         let hinst = GetModuleHandleW(std::ptr::null());
         let class = w("AmazonOrderSyncTray");

@@ -6,6 +6,8 @@ use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PRO
 
 /// process.kill(pid, 0) on Windows: alive unless the process is gone.
 pub fn pid_alive(pid: u32) -> bool {
+    // SAFETY: the handle is checked for null before use and closed once, after its last use.
+    // `code` is a live local that GetExitCodeProcess writes to.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
