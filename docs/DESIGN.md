@@ -8,7 +8,7 @@ The parcel represents an Amazon order. Its receipt represents the note on disk. 
 | --- | --- |
 | `docs/icon.svg` | Website favicons and install icons, the server icon set, unpacked extension icons and `tray/app.ico` |
 | `docs/assets/parcel.svg` | Hero on the website and local dashboard, cover art and social image |
-| `docs/assets/afterglow-*-static.png` | Local hero backgrounds for both themes |
+| `docs/assets/afterglow-*-static.webp` | Local hero backgrounds for both themes |
 | `docs/assets/cover.toml` | Product name, one-line description and cover layout |
 | `tools/samples.json` | Sample orders, packing slips and real Markdown output |
 

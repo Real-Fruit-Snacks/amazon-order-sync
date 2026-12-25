@@ -8,7 +8,7 @@ repository = "https://github.com/Real-Fruit-Snacks/amazon-order-sync"
 edition = "2021"
 # The browser extension, the dashboard and the fonts stay where they are; the
 # server also embeds the shared brand assets from docs/.
-include = ["src/**", "build.rs", "server/**", "docs/fonts/*-latin.woff2", "docs/fonts/OFL.txt", "docs/icon.svg", "docs/favicon.ico", "docs/apple-touch-icon.png", "docs/icon-192.png", "docs/icon-512.png", "docs/rfs*.css", "docs/rfs-motion.js", "docs/rfs-icons.svg", "docs/assets/parcel.svg", "docs/assets/afterglow-*-static.png", "tray/**", "LICENSE", "README.md"]
+include = ["src/**", "build.rs", "server/**", "docs/fonts/*-latin.woff2", "docs/fonts/OFL.txt", "docs/icon.svg", "docs/favicon.ico", "docs/apple-touch-icon.png", "docs/icon-192.png", "docs/icon-512.png", "docs/rfs*.css", "docs/rfs-motion.js", "docs/rfs-icons.svg", "docs/assets/parcel.svg", "docs/assets/afterglow-*-static.webp", "tray/**", "LICENSE", "README.md"]
 
 # Its own workspace: cargo never looks for one in a folder above.
 [workspace]

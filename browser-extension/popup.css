@@ -3,8 +3,8 @@
 @font-face { font-family: "Albert Sans"; font-weight: 100 900; font-display: swap; src: url("fonts/albert-sans-latin.woff2") format("woff2"); }
 @font-face { font-family: "Azeret Mono"; font-weight: 100 900; font-display: swap; src: url("fonts/azeret-mono-latin.woff2") format("woff2"); }
 
-:root { --landscape: url("afterglow-dark.png"); }
-:root[data-theme=light] { --landscape: url("afterglow-light.png"); }
+:root { --landscape: url("afterglow-dark.webp"); }
+:root[data-theme=light] { --landscape: url("afterglow-light.webp"); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { overflow: clip; }

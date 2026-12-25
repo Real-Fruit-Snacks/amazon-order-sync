@@ -25,10 +25,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 extension="browser-extension"
 assets=(
     manifest.json background.js content.js popup.html popup.css popup.js
-    icon-{16,32,48,128}.png afterglow-{dark,light}.png
+    icon-{16,32,48,128}.png afterglow-{dark,light}.webp
     rfs.css rfs-components.css rfs-motion.js rfs-icons.svg
     fonts/{albert-sans,azeret-mono,big-shoulders-stencil}-latin.woff2 fonts/OFL.txt
 )
+# Files earlier versions installed and this one does not.
+retired=(afterglow-{dark,light}.png)
 for folder in "$INSTALL_DIR" "$INSTALL_DIR/$extension" "$INSTALL_DIR/$extension/fonts"; do
     if [[ -L "$folder" ]]; then
         echo "[x] Check the linked installation folder $folder before continuing." >&2
@@ -46,7 +48,7 @@ uninstall() {
         systemctl --user daemon-reload >/dev/null 2>&1 || true
     fi
     rm -f "$INSTALL_DIR/$APP_NAME"
-    for file in "${assets[@]}"; do
+    for file in "${assets[@]}" "${retired[@]}"; do
         rm -f "$INSTALL_DIR/$extension/$file"
     done
     rmdir "$INSTALL_DIR/$extension/fonts" "$INSTALL_DIR/$extension" "$INSTALL_DIR" 2>/dev/null || true
@@ -103,6 +105,9 @@ mv -f "$staging" "$INSTALL_DIR/$APP_NAME"
 trap - EXIT
 for file in "${assets[@]}"; do
     install -m 0644 "$SCRIPT_DIR/$extension/$file" "$INSTALL_DIR/$extension/$file"
+done
+for file in "${retired[@]}"; do
+    rm -f "$INSTALL_DIR/$extension/$file"
 done
 install -m 0644 "$SCRIPT_DIR/$UNIT_NAME" "$SYSTEMD_USER_DIR/$UNIT_NAME"
 

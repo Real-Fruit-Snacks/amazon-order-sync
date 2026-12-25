@@ -591,6 +591,13 @@ function worker() {
     }) };
 }
 
+test('every image and font the popup names is in the extension', () => {
+    const named = ['popup.css', 'rfs.css', 'rfs-components.css'].flatMap(css =>
+        [...read(`../../browser-extension/${css}`).matchAll(/url\(["']?([^"')?#]+)/g)].map(m => m[1]).filter(u => !u.startsWith('data:')));
+    assert.ok(named.includes('afterglow-dark.webp') && named.includes('afterglow-light.webp'), named.join(' '));
+    for (const file of new Set(named)) assert.ok(fs.existsSync(new URL(`../../browser-extension/${file}`, import.meta.url)), file);
+});
+
 test('the service worker forwards this extension to the local API and nothing else', async () => {
     const { requests, ask } = worker();
     assert.equal((await ask({ aos: 'fetch', path: '/api/check?order_id=1', method: 'GET' })).status, 200);

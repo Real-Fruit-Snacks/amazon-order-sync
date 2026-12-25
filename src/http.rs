@@ -35,8 +35,8 @@ fn dashboard_asset(path: &str) -> Resp {
         "/ui/rfs-motion.js" => ("text/javascript", include_bytes!("../docs/rfs-motion.js")),
         "/ui/rfs-icons.svg" => ("image/svg+xml", include_bytes!("../docs/rfs-icons.svg")),
         "/ui/parcel.svg" => ("image/svg+xml", include_bytes!("../docs/assets/parcel.svg")),
-        "/ui/dawn.png" => ("image/png", include_bytes!("../docs/assets/afterglow-dark-static.png")),
-        "/ui/day.png" => ("image/png", include_bytes!("../docs/assets/afterglow-light-static.png")),
+        "/ui/dawn.webp" => ("image/webp", include_bytes!("../docs/assets/afterglow-dark-static.webp")),
+        "/ui/day.webp" => ("image/webp", include_bytes!("../docs/assets/afterglow-light-static.webp")),
         _ => return err(404, "Not found"),
     };
     Resp::raw(200, mime, bytes.to_vec()).header("Cache-Control", "no-cache")

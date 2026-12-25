@@ -143,7 +143,7 @@ jobs:
               if ($dash.Content -notmatch 'Amazon Order Sync') { throw 'The dashboard did not load.' }
               $summary = Invoke-RestMethod http://127.0.0.1:27483/api/archive-summary -TimeoutSec 10
               if ($summary.count -ne 0) { throw 'Expected a new archive.' }
-              foreach ($file in 'dashboard.js','dashboard.css','rfs-icons.svg','parcel.svg','dawn.png','day.png') {
+              foreach ($file in 'dashboard.js','dashboard.css','rfs-icons.svg','parcel.svg','dawn.webp','day.webp') {
                   $asset = Invoke-WebRequest "http://127.0.0.1:27483/ui/$file" -UseBasicParsing -TimeoutSec 10
                   if (-not $asset.RawContentLength) { throw "Missing $file" }
               }

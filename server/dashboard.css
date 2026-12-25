@@ -9,7 +9,7 @@
   --gutter: clamp(16px, 4vw, 60px);
   --edge: 1px solid var(--rfs-line);
   --edge-ui: 1px solid var(--rfs-line-strong);
-  --art: url("/ui/dawn.png");
+  --art: url("/ui/dawn.webp");
   --ink: var(--rfs-text);
   --lower: var(--rfs-mute);
   --paper: var(--rfs-surface);
@@ -18,7 +18,7 @@
   --mono: var(--rfs-font-mono);
   --tint: color-mix(in oklab, var(--steel) 9%, var(--paper));
 }
-:root[data-theme=light] { --art: url("/ui/day.png"); }
+:root[data-theme=light] { --art: url("/ui/day.webp"); }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {

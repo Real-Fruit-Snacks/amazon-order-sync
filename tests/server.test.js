@@ -912,6 +912,19 @@ test('25c. no page may frame the dashboard, and types are never guessed', async 
     assert.equal(refused.headers.get('content-security-policy'), "frame-ancestors 'none'");
 });
 
+test('25d. every bundled file the dashboard names is served', async () => {
+    const page = (await api('/')).text;
+    const css = (await api('/ui/dashboard.css')).text;
+    const named = [...new Set([...`${page}\n${css}`.matchAll(/["'(](\/ui\/[\w.-]+)/g)].map((m) => m[1]))];
+    const types = { css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml', webp: 'image/webp' };
+    assert.ok(named.includes('/ui/dawn.webp') && named.includes('/ui/day.webp'), named.join(' '));
+    for (const file of named) {
+        const r = await api(file);
+        assert.equal(r.status, 200, file);
+        assert.equal(r.headers.get('content-type'), types[file.split('.').pop()], file);
+    }
+});
+
 // Case 26: repeatCount — the same ASIN in two orders flags both items.
 test('26. repeatCount counts distinct orders per ASIN', async () => {
     const asin = 'B0REPEAT1X';
