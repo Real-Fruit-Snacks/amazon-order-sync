@@ -27,6 +27,8 @@ ruff check tools
 shellcheck install.sh
 ```
 
+While you work, `cargo build --profile fast` gives an optimized program sooner than the release build. Check with the release build before you open a pull request.
+
 The extension tests run `content.js` in made-up pages and need [jsdom](https://github.com/jsdom/jsdom) from npm. They skip when it is not installed. Pages in `tests/extension/pages` hold invented orders and only the structure the extension reads. When Amazon changes a page, update the matching file by hand. Never save a real page there.
 
 On a POSIX shell with the `v2.3.0` tag available, compare the common API and notes with the earlier server.
