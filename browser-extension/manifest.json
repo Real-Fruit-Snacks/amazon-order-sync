@@ -5,19 +5,18 @@
   "description": "Save Amazon orders as local Markdown notes with the Amazon Order Sync desktop app.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA97cbr5FEzv13iqk08OyFrM8TFjFFsF32HQZMSTGI5aE3N+nQyitDnlyTWQLRTx0G+TlAl3cQNxJ9biuheSZWOo9ij+1sK8Et9sfuyl7wKGLTMbCpe3t68m5Mr3ti21oYpoeqw4FkI2//AkJWciLrVE9sWCthKctT8yhfKTyFpsrYDbRgJPo3oKg5QasIC3Oj72zVgiOrqSDTaj8SDNB/MPJbB5lnGcAk27zC+B8+SFsMWAZ5BIWwW5T2BYaL2v6yk3li2/sv8zvGg+0r/mMw7DF/1iShfY50wRYelhyaWC6Pt6rV53HxNsXBEKCJZfVfr9gUvGiW7HaA4ilnhXlJMwIDAQAB",
   "permissions": [
-    "activeTab",
-    "scripting"
+    "activeTab"
   ],
   "host_permissions": [
-    "*://*.amazon.com/*",
-    "*://*.amazon.co.uk/*",
-    "*://*.amazon.de/*",
-    "*://*.amazon.ca/*",
-    "*://*.amazon.fr/*",
-    "*://*.amazon.it/*",
-    "*://*.amazon.es/*",
-    "*://*.amazon.co.jp/*",
-    "*://*.amazon.com.au/*",
+    "https://*.amazon.com/*",
+    "https://*.amazon.co.uk/*",
+    "https://*.amazon.de/*",
+    "https://*.amazon.ca/*",
+    "https://*.amazon.fr/*",
+    "https://*.amazon.it/*",
+    "https://*.amazon.es/*",
+    "https://*.amazon.co.jp/*",
+    "https://*.amazon.com.au/*",
     "http://127.0.0.1:27483/*"
   ],
   "background": {
@@ -42,21 +41,22 @@
   "content_scripts": [
     {
       "matches": [
-        "*://*.amazon.com/your-orders*",
-        "*://*.amazon.com/your-orders/*",
-        "*://*.amazon.com/gp/css/order-history*",
-        "*://*.amazon.com/gp/your-account/order-history*",
-        "*://*.amazon.com/review/create-review*",
-        "*://*.amazon.com/review/review-your-purchases*",
-        "*://*.amazon.com/ap/signin*",
-        "*://*.amazon.co.uk/*",
-        "*://*.amazon.de/*",
-        "*://*.amazon.ca/*",
-        "*://*.amazon.fr/*",
-        "*://*.amazon.it/*",
-        "*://*.amazon.es/*",
-        "*://*.amazon.co.jp/*",
-        "*://*.amazon.com.au/*"
+        "https://*.amazon.com/*",
+        "https://*.amazon.co.uk/*",
+        "https://*.amazon.de/*",
+        "https://*.amazon.ca/*",
+        "https://*.amazon.fr/*",
+        "https://*.amazon.it/*",
+        "https://*.amazon.es/*",
+        "https://*.amazon.co.jp/*",
+        "https://*.amazon.com.au/*"
+      ],
+      "include_globs": [
+        "https://*amazon.*/your-orders*",
+        "https://*amazon.*/order-history*",
+        "https://*amazon.*/review/create-review*",
+        "https://*amazon.*/review/review-your-purchases*",
+        "https://*amazon.*/ap/signin*"
       ],
       "js": [
         "content.js"

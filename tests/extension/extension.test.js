@@ -20,6 +20,8 @@ import vm from 'node:vm';
 const read = name => fs.readFileSync(new URL(name, import.meta.url), 'utf8');
 const CONTENT = new vm.Script(read('../../browser-extension/content.js'), { filename: 'content.js' });
 const BACKGROUND = new vm.Script(read('../../browser-extension/background.js'), { filename: 'background.js' });
+const POPUP = new vm.Script(read('../../browser-extension/popup.js'), { filename: 'popup.js' });
+const MANIFEST = JSON.parse(read('../../browser-extension/manifest.json'));
 const ORDERS = read('pages/orders.html');
 const PRODUCT = read('pages/product.html');
 const REVIEW_FORM = read('pages/review-form.html');
@@ -510,6 +512,66 @@ test('normal browsing never contacts the server or changes the page', { skip: SK
     await page.clock.run(() => page.clock.timers.size === 0);
     assert.deepEqual(page.calls, []);
     assert.deepEqual(page.fetched, []);
+});
+
+// ---------------------------------------------------------------------------
+// Where the extension runs
+// ---------------------------------------------------------------------------
+
+const STORES = ['com', 'co.uk', 'de', 'ca', 'fr', 'it', 'es', 'co.jp', 'com.au'].map(d => 'https://www.amazon.' + d);
+const ORDER_PAGES = ['/your-orders', '/your-orders/orders?timeFilter=year-2026', '/gp/css/order-history?ref=nav',
+    '/gp/your-account/order-history', '/-/en/gp/css/order-history'];
+const OTHER_PAGES = ['/', '/dp/B0FAKE0001', '/gp/cart/view.html', '/gp/buy/spc/handlers/display.html', '/hz/wishlist/ls'];
+
+// Chrome's rules: a script runs where one match pattern and one include glob fit.
+function runsOn(url) {
+    const escape = s => s.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    const glob = s => new RegExp('^' + escape(s).replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+    const pattern = s => {
+        const [, scheme, host, path] = s.match(/^([^:]+):\/\/([^/]+)(\/.*)$/);
+        const where = host.startsWith('*.') ? '([^/]+\\.)?' + escape(host.slice(2)) : escape(host);
+        return new RegExp(`^${escape(scheme)}://${where}${escape(path).replace(/\*/g, '.*')}$`);
+    };
+    return MANIFEST.content_scripts.some(s =>
+        s.matches.some(m => pattern(m).test(url)) && s.include_globs.some(g => glob(g).test(url)));
+}
+
+test('the content script runs on order, review and sign-in pages of every store only', () => {
+    for (const store of STORES) {
+        for (const path of [...ORDER_PAGES, '/review/create-review?asin=B0FAKE0001', '/review/review-your-purchases?asin=B0FAKE0001', '/ap/signin?openid=x']) {
+            assert.ok(runsOn(store + path), store + path);
+            assert.ok(!runsOn(store.replace('https:', 'http:') + path), 'plain http: ' + store + path);
+        }
+        for (const path of OTHER_PAGES) assert.ok(!runsOn(store + path), store + path);
+    }
+    assert.ok(runsOn('https://amazon.com/your-orders'));
+    assert.ok(!runsOn('https://www.amazon.evil.example/your-orders'));
+    assert.ok(!runsOn('https://notamazon.com/your-orders'));
+    assert.deepEqual(MANIFEST.permissions, ['activeTab']);
+    assert.ok(MANIFEST.host_permissions.every(p => p.startsWith('https://*.amazon.') || p === 'http://127.0.0.1:27483/*'));
+});
+
+test('the popup offers a sync on the order pages of every store', { skip: SKIP }, async () => {
+    const dom = new jsdom.JSDOM(read('../../browser-extension/popup.html'), { url: 'https://extension.example/popup.html', runScripts: 'outside-only' });
+    let url = '';
+    dom.window.chrome = {
+        runtime: { id: 'this-extension', getManifest: () => MANIFEST, onMessage: { addListener() {} } },
+        tabs: { query: async () => [{ id: 1, url }], sendMessage: async () => ({ logs: [] }) }
+    };
+    dom.window.fetch = async () => ({ ok: true, status: 200, json: async () => ({ count: 2, modified: null }) });
+    const context = dom.getInternalVMContext();
+    POPUP.runInContext(context);
+    const status = async address => {
+        url = address;
+        await vm.runInContext('check()', context);
+        return dom.window.document.getElementById('statusBadge').textContent;
+    };
+    for (const store of STORES) {
+        for (const path of ORDER_PAGES) assert.equal(await status(store + path), 'Ready', store + path);
+        assert.equal(await status(store + '/dp/B0FAKE0001'), 'Choose a tab', store);
+    }
+    assert.equal(await status('https://www.amazon.evil.example/your-orders'), 'Choose a tab');
+    dom.window.close();
 });
 
 // ---------------------------------------------------------------------------

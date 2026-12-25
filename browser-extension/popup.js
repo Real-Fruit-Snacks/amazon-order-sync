@@ -49,12 +49,12 @@ function isEndOfRunLine(log) {
         || text.startsWith('[Headless] Pass complete;');
 }
 
-const domains = manifest.host_permissions.filter(p => p.startsWith('*://*.'))
-    .map(p => p.slice(6).split('/')[0]);
+const domains = manifest.host_permissions.filter(p => p.startsWith('https://*.'))
+    .map(p => p.slice('https://*.'.length).split('/')[0]);
 function isAmazonOrdersUrl(url) {
     try {
         const { protocol, hostname, pathname } = new URL(url);
-        return ['https:', 'http:'].includes(protocol) &&
+        return protocol === 'https:' &&
             domains.some(d => hostname === d || hostname.endsWith('.' + d)) &&
             /\/(?:your-orders|order-history)(?:\/|$)/.test(pathname);
     } catch {
