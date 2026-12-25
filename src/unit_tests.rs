@@ -601,6 +601,45 @@ fn t69_incremental_scan_cache() {
 }
 
 #[test]
+fn note_lookups_follow_edits_moves_and_deletions() {
+    let t = TempDir::new("lookup");
+    let store = store_with(t.path(), json!({}));
+    for (id, asins) in [("1-1", ["B0LOOKUP01", "B0LOOKUP02"]), ("1-2", ["B0LOOKUP02", "B0LOOKUP03"])] {
+        sync(&store, order(id, json!(asins.map(widget))));
+    }
+    let august = t.path().join("Orders/2026/08-August");
+    let (first, second) = (august.join("Order-1-1.md"), august.join("Order-1-2.md"));
+    let names = |asin: &str| store.notes_with_asin(asin).iter().map(|f| store::file_name_str(f)).collect::<Vec<_>>();
+    assert_eq!(names("B0LOOKUP01"), ["Order-1-1.md"]);
+    assert_eq!(names("B0LOOKUP02"), ["Order-1-1.md", "Order-1-2.md"]);
+    assert_eq!(names("B0LOOKUP0"), [""; 0], "part of a number is not a match");
+    assert_eq!(store.find_order_file("1-1").as_deref(), Some(first.as_path()));
+    assert_eq!(store.find_order_file("1-9"), None);
+
+    // An edit outside the app, in either list style, is seen on the next lookup.
+    let text = std::fs::read_to_string(&first).unwrap();
+    std::fs::write(&first, text.replace("B0LOOKUP01", "B0EDITED0001")).unwrap();
+    assert_eq!((names("B0LOOKUP01").len(), names("B0EDITED0001").len()), (0, 1));
+    let block = js::replace_str(js::re(r"^asin: .*$", "m"), &text, false, "asin:\n  - B0BLOCK001");
+    std::fs::write(&first, &block).unwrap();
+    assert_eq!(names("B0BLOCK001"), ["Order-1-1.md"]);
+    // So is one the app makes.
+    store.write_markdown_atomic(&first, &text).unwrap();
+    assert_eq!(names("B0LOOKUP01"), ["Order-1-1.md"]);
+
+    // Moved, copied in, then deleted.
+    let moved = t.path().join("Orders/Order-1-1.md");
+    std::fs::rename(&first, &moved).unwrap();
+    assert_eq!(store.find_order_file("1-1").as_deref(), Some(moved.as_path()));
+    assert_eq!(store.find_latest_note_with_asin("B0LOOKUP01").unwrap().0, moved);
+    std::fs::write(t.path().join("Orders/My note.md"), &text).unwrap();
+    assert_eq!(names("B0LOOKUP01").len(), 2, "a note under any name counts");
+    std::fs::remove_file(&second).unwrap();
+    assert_eq!(store.find_order_file("1-2"), None);
+    assert_eq!(names("B0LOOKUP03"), [""; 0]);
+}
+
+#[test]
 fn t50_prune_vote_timestamps() {
     let t = TempDir::new("prune");
     let store = store_with(t.path(), json!({}));

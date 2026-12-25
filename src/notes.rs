@@ -552,6 +552,21 @@ pub fn frontmatter(content: &str) -> Option<String> {
     Some(m.group(content, 1).unwrap_or("").to_string())
 }
 
+/// The head of a note and its one-line `asin: [...]` list, as the review lookup reads them.
+pub fn inline_asins(content: &str) -> (&str, Vec<String>) {
+    let Some(head) = find(re(r"---[\s\S]*?---", ""), content) else { return ("", Vec::new()) };
+    let head = head.text(content);
+    let Some(list) = find(re(r"asin:\s*\[(.*?)\]", ""), head) else { return (head, Vec::new()) };
+    (head, list.group(head, 1).unwrap_or("").split(',').map(|s| js::trim(s).replace('"', "")).collect())
+}
+
+/// Every product number a lookup can find in a note.
+pub fn listed_asins(content: &str) -> std::collections::HashSet<String> {
+    let mut asins: std::collections::HashSet<String> = inline_asins(content).1.into_iter().collect();
+    asins.extend(frontmatter(content).map(|fm| parse_array_field(&fm, "asin")).unwrap_or_default());
+    asins
+}
+
 pub fn parse_order_date(s: &str) -> Option<f64> {
     crate::jsdate::parse(&s.replacen("Ordered on ", "", 1))
 }

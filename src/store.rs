@@ -10,6 +10,7 @@ use crate::notes::{self, prop, ItemExtra};
 use crate::{elog, log};
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -137,6 +138,13 @@ struct ScanCache {
     reparsed: usize,
 }
 
+/// The product numbers a note lists, kept until the file changes.
+struct ListedAsins {
+    mtime_ms: f64,
+    size: u64,
+    asins: HashSet<String>,
+}
+
 /// A posted review used as a voice sample: (title, text).
 pub type Exemplar = (String, String);
 
@@ -154,6 +162,9 @@ pub struct Store {
     pub gemini_endpoint: gemini::Endpoint,
     exemplar_cache: Mutex<Option<(i64, Vec<Exemplar>)>>,
     scan: Mutex<ScanCache>,
+    /// Order number -> the note it was last found in.
+    order_files: Mutex<HashMap<String, PathBuf>>,
+    listed_asins: Mutex<HashMap<PathBuf, ListedAsins>>,
 }
 
 pub fn notify(msg: &str) {
@@ -187,6 +198,8 @@ impl Store {
             gemini_endpoint: gemini::Endpoint::from_env(),
             exemplar_cache: Mutex::new(None),
             scan: Mutex::new(ScanCache::default()),
+            order_files: Mutex::new(HashMap::new()),
+            listed_asins: Mutex::new(HashMap::new()),
         }
     }
 
@@ -228,11 +241,52 @@ impl Store {
     }
 
     pub fn find_order_file(&self, order_id: &str) -> Option<PathBuf> {
+        // A note stays where it was unless someone moved it: look there before walking the archive.
+        if let Some(known) = self.order_files.lock().unwrap().get(order_id).filter(|f| f.is_file()) {
+            return Some(known.clone());
+        }
         let target = format!("Order-{}.md", order_id);
-        self.walk_orders().into_iter().find(|f| file_name_str(f) == target)
+        let found = self.walk_orders().into_iter().find(|f| file_name_str(f) == target)?;
+        self.order_files.lock().unwrap().insert(order_id.to_string(), found.clone());
+        Some(found)
+    }
+
+    /// The notes that may hold `asin`, in walk order. Only notes that are new or changed
+    /// since the last lookup are read. One that cannot be read is included, so that the
+    /// caller meets the error.
+    pub fn notes_with_asin(&self, asin: &str) -> Vec<PathBuf> {
+        let mut index = self.listed_asins.lock().unwrap();
+        let mut current = HashMap::with_capacity(index.len());
+        let mut found = Vec::new();
+        for file in self.walk_orders() {
+            if !file.to_string_lossy().ends_with(".md") {
+                continue;
+            }
+            let Ok(md) = std::fs::metadata(&file) else {
+                found.push(file);
+                continue;
+            };
+            let entry = match index.remove(&file).filter(|e| e.mtime_ms == mtime_ms(&md) && e.size == md.len()) {
+                Some(unchanged) => unchanged,
+                None => match read_text(&file) {
+                    Ok(content) => ListedAsins { mtime_ms: mtime_ms(&md), size: md.len(), asins: notes::listed_asins(&content) },
+                    Err(_) => {
+                        found.push(file);
+                        continue;
+                    }
+                },
+            };
+            if entry.asins.contains(asin) {
+                found.push(file.clone());
+            }
+            current.insert(file, entry);
+        }
+        *index = current;
+        found
     }
 
     pub fn write_markdown_atomic(&self, path: &Path, content: &str) -> std::io::Result<()> {
+        self.listed_asins.lock().unwrap().remove(path);
         write_atomic(path, content.as_bytes(), true)
     }
 
@@ -856,10 +910,7 @@ impl Store {
     /// The most recently modified note whose frontmatter lists the ASIN.
     pub fn find_latest_note_with_asin(&self, asin: &str) -> Option<(PathBuf, String)> {
         let mut best: Option<(PathBuf, String, f64)> = None;
-        for file in self.walk_orders() {
-            if !file.to_string_lossy().ends_with(".md") {
-                continue;
-            }
+        for file in self.notes_with_asin(asin) {
             let Ok(content) = read_text(&file) else { continue };
             let Ok(md) = std::fs::metadata(&file) else { continue };
             let Some(fm) = notes::frontmatter(&content) else { continue };

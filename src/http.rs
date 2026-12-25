@@ -758,20 +758,14 @@ fn analyze_order(store: &Store, order_id: &str) -> Resp {
 }
 
 fn find_review(store: &Store, asin: &str) -> Resp {
-    for file in store.walk_orders() {
-        if !file.to_string_lossy().ends_with(".md") {
-            continue;
-        }
+    for file in store.notes_with_asin(asin) {
         let Ok(content) = store::read_text(&file) else {
             return err(500, "read failed");
         };
-        let Some(fm) = js::find(js::re(r"---[\s\S]*?---", ""), &content) else { continue };
-        let fm = fm.text(&content);
-        if !fm.contains(&format!("\"{}\"", asin)) {
+        let (head, list) = notes::inline_asins(&content);
+        if !head.contains(&format!("\"{}\"", asin)) {
             continue;
         }
-        let Some(am) = js::find(js::re(r"asin:\s*\[(.*?)\]", ""), fm) else { continue };
-        let list: Vec<String> = am.group(fm, 1).unwrap_or("").split(',').map(|s| js::trim(s).replace('"', "")).collect();
         let Some(index) = list.iter().position(|a| a == asin) else { continue };
         let blocks: Vec<&str> = content.split(notes::REVIEW_HEADER).collect();
         if blocks.len() <= index + 1 {
