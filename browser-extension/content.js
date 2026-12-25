@@ -122,6 +122,25 @@ if (sessionStorage.getItem('amazon_sync_auto') === 'true') {
     }, 2000);
 }
 
+// The app opens a scheduled run on an address that ends in the run's token
+// (#aos-autosync-<token> or #aos-reviewcheck-<token>). Any page can link to such
+// an address, so ask the app whether that run is in progress before starting one.
+// An app from before this check has no such route and answers 404: go ahead then.
+async function whenRunIsActive(start) {
+    const token = (window.location.hash.match(/aos-(?:autosync|reviewcheck)-(\d+)/) || [])[1] || '';
+    let active = false;
+    for (let attempt = 1; attempt <= 3 && !active; attempt++) {
+        if (attempt > 1) await sleep(1000);
+        try {
+            const res = await aosFetch(`/api/headless-run?token=${token}`);
+            active = res.status === 404 || (res.ok && (await res.json()).active === true);
+            if (res.ok) break;
+        } catch { /* the app did not answer: ask again */ }
+    }
+    if (active) start();
+    else console.info('[Amazon Order Sync] This address names a scheduled run that the app did not start. Nothing was synced.');
+}
+
 // ---------------------------------------------------------------------------
 // v1.5.0: headless auto-sync trigger (SPEC §15.6). When the page was opened
 // by the local daemon with `#aos-autosync`, run ONE single-pass sync (the
@@ -294,14 +313,16 @@ if (AOS_HEADLESS_AUTOSYNC) {
     // — a leftover 'amazon_sync_auto' from manual browsing in a reused tab
     // would otherwise double-schedule a second pass alongside this run.
     sessionStorage.removeItem('amazon_sync_auto');
-    startClientLogForwarding(); // v1.7.1 (§19.2)
-    logStatus('Headless auto-sync hash detected; will start after page settles (2s).');
-    const scheduleHeadless = () => setTimeout(runHeadlessAutosyncPass, Math.round(2000 + Math.random() * 2000));
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', scheduleHeadless);
-    } else {
-        scheduleHeadless();
-    }
+    whenRunIsActive(() => {
+        startClientLogForwarding(); // v1.7.1 (§19.2)
+        logStatus('Headless auto-sync hash detected; will start after page settles (2s).');
+        const scheduleHeadless = () => setTimeout(runHeadlessAutosyncPass, Math.round(2000 + Math.random() * 2000));
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', scheduleHeadless);
+        } else {
+            scheduleHeadless();
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -327,13 +348,15 @@ async function reportSigninLoginRequired() {
 }
 
 if (AOS_SIGNIN_PAGE && AOS_HEADLESS_HASH) {
-    startClientLogForwarding();
-    const scheduleSigninReport = () => setTimeout(reportSigninLoginRequired, 2000);
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', scheduleSigninReport);
-    } else {
-        scheduleSigninReport();
-    }
+    whenRunIsActive(() => {
+        startClientLogForwarding();
+        const scheduleSigninReport = () => setTimeout(reportSigninLoginRequired, 2000);
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', scheduleSigninReport);
+        } else {
+            scheduleSigninReport();
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -521,31 +544,35 @@ async function runReviewCheckPass() {
 }
 
 if (AOS_REVIEW_CHECK) {
-    startClientLogForwarding(); // v1.7.1 (§19.2)
-    logStatus('Review-check hash detected; will start after page settles (2s).');
-    const scheduleReviewCheck = () => setTimeout(runReviewCheckPass, Math.round(2000 + Math.random() * 2000));
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', scheduleReviewCheck);
-    } else {
-        scheduleReviewCheck();
-    }
+    whenRunIsActive(() => {
+        startClientLogForwarding(); // v1.7.1 (§19.2)
+        logStatus('Review-check hash detected; will start after page settles (2s).');
+        const scheduleReviewCheck = () => setTimeout(runReviewCheckPass, Math.round(2000 + Math.random() * 2000));
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', scheduleReviewCheck);
+        } else {
+            scheduleReviewCheck();
+        }
+    });
 } else if (AOS_REVIEW_CHECK_HASH && !AOS_SIGNIN_PAGE) {
     // v1.7.2 (§20.5): the hash is present but Amazon redirected us away from
     // /review/create-review (interstitial, moved URL, etc.). Report the
     // redirect ONCE and stop instead of hanging until the daemon's timeout.
-    startClientLogForwarding();
-    logStatus('[ReviewCheck] Hash present but this is not the create-review page (redirected).');
-    const reportReviewRedirect = async () => {
-        if (aosReviewCheckFired) return;
-        aosReviewCheckFired = true;
-        await postHeadlessComplete({ ok: false, error: 'redirected — Amazon moved the review page' });
-    };
-    const scheduleRedirectReport = () => setTimeout(reportReviewRedirect, 2000);
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', scheduleRedirectReport);
-    } else {
-        scheduleRedirectReport();
-    }
+    whenRunIsActive(() => {
+        startClientLogForwarding();
+        logStatus('[ReviewCheck] Hash present but this is not the create-review page (redirected).');
+        const reportReviewRedirect = async () => {
+            if (aosReviewCheckFired) return;
+            aosReviewCheckFired = true;
+            await postHeadlessComplete({ ok: false, error: 'redirected — Amazon moved the review page' });
+        };
+        const scheduleRedirectReport = () => setTimeout(reportReviewRedirect, 2000);
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', scheduleRedirectReport);
+        } else {
+            scheduleRedirectReport();
+        }
+    });
 }
 
 // Auto-Fill Review Logic

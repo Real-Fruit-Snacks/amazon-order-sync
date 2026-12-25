@@ -807,6 +807,14 @@ test('21. headless-complete with no run in progress returns 409', async () => {
 
 // Case 23: price watch — listing_price below paid records history and
 // produces a priceDrops row; above paid removes the drop.
+test('21b. no run token is active while nothing runs', async () => {
+    for (const query of ['', '?token=', '?token=1786363200000']) {
+        const r = await api('/api/headless-run' + query);
+        assert.equal(r.status, 200);
+        assert.deepEqual(r.body, { active: false }, query);
+    }
+});
+
 test('23. price watch: listing_price upserts history and drives priceDrops', async () => {
     const orderId = '111-8888888-1111111';
     const asin = 'B0PRICE01X';

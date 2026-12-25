@@ -1125,6 +1125,25 @@ fn t70_config_validation() {
 }
 
 #[test]
+fn only_the_run_in_progress_has_an_active_token() {
+    let _g = global();
+    let t = TempDir::new("token");
+    let fake = fake_browser(t.path(), "tokens", None);
+    let h = Headless::new_for_tests(t.path().join("n"), false, &fake, false, t.path().join("p"));
+    assert!(!h.is_active_run(""), "idle");
+    let run = start_run(&h);
+    let token = h.run_token_for_tests().unwrap();
+    assert!(token.len() >= 13 && token.bytes().all(|b| b.is_ascii_digit()), "{}", token);
+    assert!(h.is_active_run(&token));
+    for other in ["", "1", &token[1..], &format!("{}0", token)] {
+        assert!(!h.is_active_run(other), "{:?}", other);
+    }
+    h.stop();
+    done(run.join().unwrap());
+    assert!(!h.is_active_run(&token), "the run is over");
+}
+
+#[test]
 fn t72_stuck_run_recovery() {
     let t = TempDir::new("stuck");
     let h = Headless::new_for_tests(t.path().to_path_buf(), true, "", false, t.path().join("p"));

@@ -96,6 +96,7 @@ function open(url, html, { server = {}, pages = {}, session = {} } = {}) {
         '/api/check': { complete: false, exists: false },
         '/api/sync': { success: true },
         '/api/run-options': { options: {} },
+        '/api/headless-run': { active: true },
         ...server
     };
     const answer = msg => {
@@ -435,6 +436,36 @@ test('a scheduled run keeps its count and its limits across pages', { skip: SKIP
     assert.deepEqual(next.sent('/api/headless-complete'), [{ ok: true, processed: 2 }]);
     assert.equal(next.sent('/api/sync').length, 1, 'the limit counts the first page too');
     assert.equal(next.fetched.length, 0, 'refresh options that are off request nothing');
+});
+
+test('a link to a scheduled run the app did not start does nothing', { skip: SKIP }, async () => {
+    const pages = [
+        [ORDERS_URL + '#aos-autosync-1786363200000', ORDERS],
+        [ORDERS_URL + '#aos-autosync', ORDERS],
+        [REVIEW_URL + '#aos-reviewcheck-1786363200000', REVIEW_FORM],
+        [ORIGIN + '/review/review-your-purchases#aos-reviewcheck-1786363200000', REVIEW_FORM],
+        [ORIGIN + '/ap/signin?openid=x#aos-autosync-1786363200000', '<form name="signIn"></form>']
+    ];
+    for (const [url, html] of pages) {
+        const page = open(url, html, { server: { '/api/headless-run': { active: false } } });
+        await page.clock.pass(60);
+        const token = url.includes('1786363200000') ? '1786363200000' : '';
+        assert.deepEqual(page.calls.map(c => [c.path, c.query.token]), [['/api/headless-run', token]], url);
+        assert.deepEqual(page.fetched, [], url);
+    }
+});
+
+test('a scheduled run starts once the app confirms it, and with an app from before the check', { skip: SKIP }, async () => {
+    const url = ORDERS_URL + '#aos-autosync-1786363200000';
+    let asked = 0;
+    const slow = open(url, '', { server: { '/api/headless-run': () => ++asked < 3 ? new Error('no answer') : { active: true } } });
+    await slow.clock.run(() => slow.sent('/api/headless-complete').length > 0);
+    assert.equal(asked, 3);
+    const older = open(url, '', { server: { '/api/headless-run': { status: 404, json: { error: 'Not found' } } } });
+    await older.clock.run(() => older.sent('/api/headless-complete').length > 0);
+    const offline = open(url, '', { server: { '/api/headless-run': new Error('no answer') } });
+    await offline.clock.pass(60);
+    assert.ok(offline.calls.every(c => c.path === '/api/headless-run'));
 });
 
 test('a scheduled run stops at a sign-in page', { skip: SKIP }, async () => {

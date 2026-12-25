@@ -589,6 +589,8 @@ struct Inner {
     active_child: Option<u32>,
     run_options: Option<Value>,
     run_started_at: Option<i64>,
+    /// The digits that end the run's launch address (`#aos-autosync-<token>`).
+    run_token: Option<String>,
     client_log_lines: i64,
     orders_posted: i64,
     extension_alive_logged: bool,
@@ -649,6 +651,7 @@ impl Headless {
                 active_child: None,
                 run_options: None,
                 run_started_at: None,
+                run_token: None,
                 client_log_lines: 0,
                 orders_posted: 0,
                 extension_alive_logged: false,
@@ -718,6 +721,11 @@ impl Headless {
     #[cfg(test)]
     pub fn run_started_at_for_tests(&self) -> Option<i64> {
         self.inner.lock().unwrap().run_started_at
+    }
+
+    #[cfg(test)]
+    pub fn run_token_for_tests(&self) -> Option<String> {
+        self.inner.lock().unwrap().run_token.clone()
     }
 
     /// A run is waiting for its completion ping.
@@ -933,6 +941,7 @@ impl Headless {
         let started = now_ms();
         let started_i = Instant::now();
         g.run_started_at = Some(started);
+        g.run_token = url.rsplit_once('-').map(|(_, token)| token.to_string());
         g.client_log_lines = 0;
         g.orders_posted = 0;
         g.extension_alive_logged = false;
@@ -1082,6 +1091,7 @@ impl Headless {
         g.active_child = None;
         g.run_options = None;
         g.run_started_at = None;
+        g.run_token = None;
         g.running = false;
         drop(g);
         RunResult::Done(result)
@@ -1185,6 +1195,13 @@ impl Headless {
         self.run_browser(&url, true, None)
     }
 
+    /// Whether `token` belongs to the run in progress. The extension asks before it
+    /// acts on a run address, because any page can link to one.
+    pub fn is_active_run(&self, token: &str) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.running && g.pending && g.run_token.as_deref() == Some(token)
+    }
+
     /// The extension's completion ping. False when no run is waiting.
     pub fn complete(&self, payload: &Value) -> bool {
         let mut g = self.inner.lock().unwrap();
@@ -1209,6 +1226,7 @@ impl Headless {
     fn clear_stuck(g: &mut Inner) {
         g.running = false;
         g.run_started_at = None;
+        g.run_token = None;
         g.run_options = None;
     }
 

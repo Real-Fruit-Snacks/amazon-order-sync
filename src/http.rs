@@ -359,6 +359,9 @@ fn route(app: &App, req: &mut Req) -> Resp {
                 }),
             )
         }
+        ("GET", "/api/headless-run") => {
+            Resp::json(200, &json!({ "active": headless.is_active_run(&req.query("token").unwrap_or_default()) }))
+        }
         ("GET", "/api/run-options") => Resp::json(200, &json!({ "options": headless.run_options() })),
         ("GET", "/api/logs") => Resp::json(200, &logbuf::read_logs(cursor(req))),
         ("POST", "/api/logs/clear") => {

@@ -17,6 +17,7 @@ The server listens on `http://127.0.0.1:27483` (the `port` setting). It answers 
 | `GET /api/export.csv`        | Flat RFC-4180 CSV of all items (download).                       |
 | `GET /api/export.json`       | Full parsed structure incl. review text (download).              |
 | `POST /api/sync-now`         | Trigger a headless sync; responds when the run finishes (409 while running). Optional JSON body `{mode, maxOrders, timeBudgetSec, refresh:{prices,votes,details}}` — invalid fields fall back to defaults individually. |
+| `GET /api/headless-run?token=` | `{active}`: whether a scheduled run with this token is in progress. The extension asks before it acts on a `#aos-autosync-<token>` or `#aos-reviewcheck-<token>` address. |
 | `GET /api/run-options`       | The in-flight run's effective options, or the last used ones (`{options}`). |
 | `GET /api/logs?after=N`      | Daemon log ring buffer `{lines:[{i,t,text}], next}`; no cursor → last 100. |
 | `POST /api/logs/clear`       | Empty the log ring buffer (200 `{ok:true}`); the monotonic index keeps running, so cursors stay valid and only new lines stream. |
