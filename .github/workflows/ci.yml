@@ -58,6 +58,11 @@ jobs:
           node --check browser-extension/background.js
           node --check browser-extension/content.js
           node --check browser-extension/popup.js
+      - name: Extension tests on made-up pages
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --prefix tests/extension --ignore-scripts --no-audit --no-fund
+          node --test tests/extension/extension.test.js
       - name: HTTP tests against the program
         # --test-force-exit: on Windows a spawned server can outlive the run. The headless-run
         # tests need POSIX fixtures (a shell-script browser, ps, notify-send) and skip on Windows.

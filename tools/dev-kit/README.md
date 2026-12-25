@@ -11,7 +11,7 @@ This folder builds and tests amazon-order-sync {{VERSION}} with no network. It i
 | `offline\licences\` | The licence and notices of the wheels and the module |
 | `offline\setup.ps1` | Sets it all up from this folder; downloads nothing |
 
-The tests use only Node.js built-ins, so there are no npm packages.
+The tests of the program use only Node.js built-ins, so there are no npm packages. The extension tests in `tests\extension` need jsdom from npm and skip without it.
 
 ## Toolchains
 

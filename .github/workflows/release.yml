@@ -31,6 +31,10 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ steps.pins.outputs.node }}
+      - name: Extension tests on made-up pages
+        run: |
+          npm ci --prefix tests/extension --ignore-scripts --no-audit --no-fund
+          node --test tests/extension/extension.test.js
       - run: cargo test --locked
       - run: cargo build --release --locked && cargo build --locked --examples
       - run: node --test --test-force-exit tests/server.test.js

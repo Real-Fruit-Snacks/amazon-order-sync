@@ -20,8 +20,12 @@ cargo test --locked
 cargo build --locked --release
 cargo build --locked --examples
 node --test tests/server.test.js
+npm ci --prefix tests/extension
+node --test tests/extension/extension.test.js
 shellcheck install.sh
 ```
+
+The extension tests run `content.js` in made-up pages and need [jsdom](https://github.com/jsdom/jsdom) from npm. They skip when it is not installed. Pages in `tests/extension/pages` hold invented orders and only the structure the extension reads. When Amazon changes a page, update the matching file by hand. Never save a real page there.
 
 On a POSIX shell with the `v2.3.0` tag available, compare the common API and notes with the earlier server.
 
