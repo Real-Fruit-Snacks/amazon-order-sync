@@ -13,7 +13,7 @@ Save Amazon orders as local Markdown notes
 
 ## Get started
 
-Download the archive for your system. Extract it and run the command below in the folder containing the installer.
+Download the archive for your system and compare it with [SHA256SUMS.txt](https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/SHA256SUMS.txt), as the [install guide](docs/USAGE.md) shows. Extract it and run the command below in the folder containing the installer.
 
 **Windows x64** · [ZIP](https://github.com/Real-Fruit-Snacks/amazon-order-sync/releases/latest/download/amazon-order-sync-windows.zip) · Keep the extracted folder in place.
 
