@@ -12,6 +12,9 @@ pub const DEFAULT_REVIEW_CUTOFF_DAYS: i64 = 60;
 pub const DEFAULT_GEMINI_DAILY_LIMIT: i64 = 1000;
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.1-flash-lite";
 pub const DEFAULT_GEMINI_TEMPERATURE: f64 = 0.9;
+/// The stores the extension may read (browser-extension/manifest.json). The first is the default.
+pub const MARKETPLACES: [&str; 9] =
+    ["amazon.com", "amazon.co.uk", "amazon.de", "amazon.ca", "amazon.fr", "amazon.it", "amazon.es", "amazon.co.jp", "amazon.com.au"];
 
 pub fn home_dir() -> PathBuf {
     #[cfg(windows)]
@@ -104,6 +107,7 @@ pub struct Config {
     pub auto_sync_enabled: bool,
     pub auto_sync_interval_hours: i64,
     pub browser_path: String,
+    pub marketplace: String,
     pub notifications_enabled: bool,
     pub review_check_interval_days: i64,
     pub gemini_daily_limit: i64,
@@ -153,7 +157,17 @@ pub fn load() -> Result<Config, String> {
         }
         Err(e) => return Err(e.to_string()),
     };
+    if cfg.get("marketplace").is_some() && marketplace(cfg.get("marketplace")).is_none() {
+        crate::log!("The \"marketplace\" setting is not one of {}. Using {}.", MARKETPLACES.join(", "), MARKETPLACES[0]);
+    }
     Ok(from_value(config_path, &cfg))
+}
+
+/// A supported store, written as `amazon.de` or `www.amazon.de`.
+fn marketplace(v: Option<&Value>) -> Option<&'static str> {
+    let name = js::trim(v?.as_str()?).to_lowercase();
+    let name = name.strip_prefix("www.").unwrap_or(&name);
+    MARKETPLACES.into_iter().find(|m| *m == name)
 }
 
 pub fn from_value(config_path: PathBuf, c: &Value) -> Config {
@@ -199,6 +213,7 @@ pub fn from_value(config_path: PathBuf, c: &Value) -> Config {
             Some(Value::String(s)) => s.clone(),
             _ => String::new(),
         },
+        marketplace: marketplace(c.get("marketplace")).unwrap_or(MARKETPLACES[0]).to_string(),
         notifications_enabled: c.get("notificationsEnabled") != Some(&Value::Bool(false)),
         review_check_interval_days: pos_int(c.get("reviewCheckIntervalDays"), DEFAULT_REVIEW_CHECK_INTERVAL_DAYS),
         gemini_daily_limit: pos_int(c.get("geminiDailyLimit"), DEFAULT_GEMINI_DAILY_LIMIT),

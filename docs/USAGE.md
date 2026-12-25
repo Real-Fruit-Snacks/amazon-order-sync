@@ -113,6 +113,7 @@ The config file is `%APPDATA%\amazon-order-sync\config.json` on Windows and `~/.
 | `notesPath` | `~/AmazonOrders` | Folder for the notes and images |
 | `port` | `27483` | The extension expects this port; change both or neither |
 | `autoSyncEnabled` | `false` | Headless sync on a schedule, every `autoSyncIntervalHours` (24) |
+| `marketplace` | `amazon.com` | The Amazon store that headless runs open, such as `amazon.de` |
 | `browserPath` | autodetect | Browser for headless runs; Brave, Edge and Chromium are tried before Chrome |
 | `geminiApiKey` | empty | Turns on review drafts; `GEMINI_API_KEY` also works |
 
@@ -126,6 +127,7 @@ The test suite runs on Windows and Ubuntu. It covers order storage, the HTTP API
 
 - Google Chrome ignores `--load-extension` since version 137, so headless sync can't load the extension there. Use Brave, Edge or Chromium for headless runs; manual sync from the popup works in Chrome.
 - The extension reads Amazon's pages as they are today. When Amazon changes its order or review pages, sync or auto-fill can break until the extension is updated.
+- The extension reads order dates written like `August 1, 2026` and totals that start with `$`, `£`, `€` or `¥`. An order page in another language or format still syncs, but without the date or total, and a note without a date is filed directly under `Orders`.
 - Each item in a note ends with a line of `---`. If you edit a note by hand, don't add a `---` line inside a review; the dashboard's editor rewrites one as `- - -` for you.
 - Keep the folder structure intact when moving notes. Version 3.1 writes image links relative to the note file. Re-sync a note from an older version to refresh its links. Existing files stay untouched until you sync them.
 - The headless browser profile holds a signed-in Amazon session. It stays on your computer, in `%LOCALAPPDATA%\amazon-order-sync\browser-profile` or `~/.local/share/amazon-order-sync/browser-profile`; delete it to sign out.

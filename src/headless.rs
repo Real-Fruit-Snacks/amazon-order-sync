@@ -604,6 +604,8 @@ pub struct Headless {
     pub enabled: bool,
     pub interval_hours: i64,
     pub browser_path: String,
+    /// The store scheduled runs and the login window open, such as `amazon.de`.
+    pub marketplace: String,
     pub notifications_enabled: bool,
     pub profile_dir: PathBuf,
     pub stall_watchdog_ms: u64,
@@ -628,6 +630,7 @@ impl Headless {
         enabled: bool,
         interval_hours: i64,
         browser_path: String,
+        marketplace: String,
         notifications_enabled: bool,
     ) -> Arc<Headless> {
         let profile_dir = match std::env::var("AOS_PROFILE_DIR") {
@@ -639,6 +642,7 @@ impl Headless {
             enabled,
             interval_hours: if interval_hours > 0 { interval_hours } else { DEFAULT_AUTOSYNC_INTERVAL_HOURS },
             browser_path,
+            marketplace,
             notifications_enabled,
             profile_dir,
             stall_watchdog_ms: env_pos_ms("AOS_STALL_WATCHDOG_MS").unwrap_or(STALL_WATCHDOG_DEFAULT_MS),
@@ -742,7 +746,7 @@ impl Headless {
         notifications_enabled: bool,
         profile_dir: PathBuf,
     ) -> Arc<Headless> {
-        let h = Headless::new(notes_path, enabled, 24, browser_path.to_string(), notifications_enabled);
+        let h = Headless::new(notes_path, enabled, 24, browser_path.to_string(), "amazon.de".into(), notifications_enabled);
         let mut h = Arc::try_unwrap(h).ok().expect("fresh");
         h.profile_dir = profile_dir;
         Arc::new(h)
@@ -1182,17 +1186,19 @@ impl Headless {
     }
 
     pub fn run_headless_sync(&self, options: Option<&Value>) -> RunResult {
-        let url = format!("https://www.amazon.com/your-orders#aos-autosync-{}", now_ms());
-        self.run_browser(&url, false, Some(normalize_run_options(options)))
+        self.run_browser(&self.sync_url(now_ms()), false, Some(normalize_run_options(options)))
     }
 
     pub fn run_review_check(&self, first_asin: &str) -> RunResult {
-        let url = format!(
-            "https://www.amazon.com/review/create-review?asin={}#aos-reviewcheck-{}",
-            js::encode_uri_component(first_asin),
-            now_ms()
-        );
-        self.run_browser(&url, true, None)
+        self.run_browser(&self.review_check_url(first_asin, now_ms()), true, None)
+    }
+
+    pub fn sync_url(&self, token: i64) -> String {
+        format!("https://www.{}/your-orders#aos-autosync-{}", self.marketplace, token)
+    }
+
+    pub fn review_check_url(&self, asin: &str, token: i64) -> String {
+        format!("https://www.{}/review/create-review?asin={}#aos-reviewcheck-{}", self.marketplace, js::encode_uri_component(asin), token)
     }
 
     /// Whether `token` belongs to the run in progress. The extension asks before it
@@ -1292,7 +1298,7 @@ impl Headless {
             .arg(format!("--user-data-dir={}", self.profile_dir.display()))
             .arg(format!("--disable-extensions-except={}", ext.display()))
             .arg(format!("--load-extension={}", ext.display()))
-            .arg("https://www.amazon.com/")
+            .arg(format!("https://www.{}/", self.marketplace))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

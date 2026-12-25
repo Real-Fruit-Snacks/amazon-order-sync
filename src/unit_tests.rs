@@ -1125,6 +1125,36 @@ fn t70_config_validation() {
 }
 
 #[test]
+fn scheduled_runs_open_the_configured_marketplace() {
+    let of = |v: Value| config::from_value(PathBuf::new(), &json!({ "marketplace": v })).marketplace;
+    assert_eq!(config::from_value(PathBuf::new(), &json!({})).marketplace, "amazon.com");
+    assert_eq!(of(json!("amazon.de")), "amazon.de");
+    assert_eq!(of(json!(" www.Amazon.co.uk ")), "amazon.co.uk");
+    for bad in [json!("amazon.evil.example"), json!("evil.example/amazon.de"), json!("de"), json!(""), json!(4), json!(null)] {
+        assert_eq!(of(bad.clone()), "amazon.com", "{}", bad);
+    }
+
+    // The tests' runner is set to amazon.de.
+    let t = TempDir::new("market");
+    let h = Headless::new_for_tests(t.path().to_path_buf(), false, "", false, t.path().join("p"));
+    assert_eq!(h.sync_url(123), "https://www.amazon.de/your-orders#aos-autosync-123");
+    assert_eq!(h.review_check_url("B0 1", 123), "https://www.amazon.de/review/create-review?asin=B0%201#aos-reviewcheck-123");
+
+    // Every marketplace is one the extension may read, and the other way round.
+    let manifest: Value = serde_json::from_str(include_str!("../browser-extension/manifest.json")).unwrap();
+    let mut hosts: Vec<String> = manifest["host_permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p.as_str().unwrap().split_once("://*.").map(|(_, host)| host.trim_end_matches("/*").to_string()))
+        .collect();
+    let mut known = config::MARKETPLACES.map(String::from).to_vec();
+    hosts.sort();
+    known.sort();
+    assert_eq!(hosts, known);
+}
+
+#[test]
 fn only_the_run_in_progress_has_an_active_token() {
     let _g = global();
     let t = TempDir::new("token");

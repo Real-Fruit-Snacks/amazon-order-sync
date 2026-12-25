@@ -100,6 +100,7 @@ pub fn make_headless(cfg: &Config) -> Arc<Headless> {
         cfg.auto_sync_enabled,
         cfg.auto_sync_interval_hours,
         cfg.browser_path.clone(),
+        cfg.marketplace.clone(),
         cfg.notifications_enabled,
     );
     h.load_state();
@@ -255,7 +256,7 @@ pub fn setup_headless_cli() -> i32 {
         elog!("No browser found. Install Brave/Chrome/Edge/Chromium (or set \"browserPath\" in the config) and try again.");
         return 1;
     }
-    log!("Setup browser opened on https://www.amazon.com/");
+    log!("Setup browser opened on https://www.{}/", h.marketplace);
     log!("1. Log into your Amazon account in that window.");
     log!("2. Close the window when done — the login is stored in the");
     log!("   dedicated profile at {}", h.profile_dir.display());
