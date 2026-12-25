@@ -1,9 +1,9 @@
 """Build the README and social artwork with the adjacent RFS cover renderer."""
 import importlib.util
 import os
-from pathlib import Path
 import tempfile
 import tomllib
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 BRAND = Path(os.environ.get("RFS_BRAND_DIR", REPO.parent / "rfs-brand"))

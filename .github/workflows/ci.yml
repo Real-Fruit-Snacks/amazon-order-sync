@@ -62,7 +62,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           npm ci --prefix tests/extension --ignore-scripts --no-audit --no-fund
-          node --test tests/extension/extension.test.js
+          node --test tests/extension/*.test.js
+      - name: Lint the scripts
+        if: runner.os == 'Linux'
+        run: npx --prefix tests/extension eslint -c tests/extension/eslint.config.mjs browser-extension server docs tools tests
       - name: HTTP tests against the program
         # --test-force-exit: on Windows a spawned server can outlive the run. The headless-run
         # tests need POSIX fixtures (a shell-script browser, ps, notify-send) and skip on Windows.
@@ -163,6 +166,12 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ steps.pins.outputs.python }}
+      - name: Lint the Python tools
+        env:
+          RUFF_VERSION: ${{ steps.pins.outputs.ruff }}
+        run: |
+          python -m pip install --quiet "ruff==$RUFF_VERSION"
+          ruff check tools
       - name: Regenerate the samples and the packing slip illustration
         run: |
           cargo build --release --locked

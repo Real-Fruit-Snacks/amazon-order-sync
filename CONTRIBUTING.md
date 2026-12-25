@@ -21,7 +21,9 @@ cargo build --locked --release
 cargo build --locked --examples
 node --test tests/server.test.js
 npm ci --prefix tests/extension
-node --test tests/extension/extension.test.js
+node --test tests/extension/*.test.js
+npx --prefix tests/extension eslint -c tests/extension/eslint.config.mjs browser-extension server docs tools tests
+ruff check tools
 shellcheck install.sh
 ```
 

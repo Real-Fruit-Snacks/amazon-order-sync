@@ -27,12 +27,12 @@ OUT = os.path.join(ROOT, "docs", "assets")
 
 # RFS Cyclorama Dawn v3.1.2 (LX 263 Dark and LX 512 Light). The slip is paper in both.
 THEMES = {
-    "dark": dict(bg="#050507", line="#333441", file="#08080B", tab="#14141A", ink="#F4F5F8", mute="#B3B5C0",
-                 key="#74B8E8", yes="#3DDC97", no="#FF5C6C", ember="#FF9254", steel="#1F547A", beacon="#F06E2B",
-                 paper="#F4F5F8", pink="#050507", pmint="#127247", beam="#FF9254", hl="#FFC247"),
-    "light": dict(bg="#F5F7F9", line="#CBD3DD", file="#FFFFFF", tab="#E3E8EE", ink="#0D1016", mute="#474D59",
-                  key="#164669", yes="#127247", no="#B91C2E", ember="#AD3D0A", steel="#164669", beacon="#BD4811",
-                  paper="#FFFFFF", pink="#0D1016", pmint="#127247", beam="#AD3D0A", hl="#FFC247"),
+    "dark": {"bg": "#050507", "line": "#333441", "file": "#08080B", "tab": "#14141A", "ink": "#F4F5F8", "mute": "#B3B5C0",
+             "key": "#74B8E8", "yes": "#3DDC97", "no": "#FF5C6C", "ember": "#FF9254", "steel": "#1F547A", "beacon": "#F06E2B",
+             "paper": "#F4F5F8", "pink": "#050507", "pmint": "#127247", "beam": "#FF9254", "hl": "#FFC247"},
+    "light": {"bg": "#F5F7F9", "line": "#CBD3DD", "file": "#FFFFFF", "tab": "#E3E8EE", "ink": "#0D1016", "mute": "#474D59",
+              "key": "#164669", "yes": "#127247", "no": "#B91C2E", "ember": "#AD3D0A", "steel": "#164669", "beacon": "#BD4811",
+              "paper": "#FFFFFF", "pink": "#0D1016", "pmint": "#127247", "beam": "#AD3D0A", "hl": "#FFC247"},
 }
 
 W, H = 1000, 580
@@ -61,13 +61,13 @@ def font(file, **axes):
 STENCIL = "big-shoulders-stencil-latin.woff2"
 SANS = "albert-sans-latin.woff2"
 MONO = "azeret-mono-latin.woff2"
-F = dict(
-    route=font(STENCIL, wght=800),
-    label=font(MONO, wght=600),
-    value=font(SANS, wght=650),
-    mono=font(MONO, wght=400),
-    monob=font(MONO, wght=600),
-)
+F = {
+    "route": font(STENCIL, wght=800),
+    "label": font(MONO, wght=600),
+    "value": font(SANS, wght=650),
+    "mono": font(MONO, wght=400),
+    "monob": font(MONO, wght=600),
+}
 
 
 def advance(s, size, fkey, ls=0.0):
@@ -89,7 +89,7 @@ def text(s, x, y, size, fkey, fill, ls=0.0, anchor="start"):
         name = cmap[ord(ch)]
         gkey = (fkey, name)
         if gkey not in _glyphs:
-            p = SVGPathPen(gs, ntos=lambda v: "%d" % round(v))
+            p = SVGPathPen(gs, ntos=lambda v: str(round(v)))
             gs[name].draw(p)
             _glyphs[gkey] = (f"g{len(_glyphs)}", p.getCommands())
         gid, d = _glyphs[gkey]
@@ -184,11 +184,11 @@ def note_lines(md):
 
 def build(theme, orders, notes):
     c = THEMES[theme]
-    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-         'aria-labelledby="order-title order-desc">',
+    o = [(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
+          'aria-labelledby="order-title order-desc">'),
          '<title id="order-title">From packing slip to Markdown</title>',
-         '<desc id="order-desc">A sample order becomes a local note. The order date sets the folder. '
-         'The note includes the price, delivery status and items.</desc>']
+         ('<desc id="order-desc">A sample order becomes a local note. The order date sets the folder. '
+          'The note includes the price, delivery status and items.</desc>')]
     css, base = [], []
 
     sx, sy, sw = 40, 108, 340          # slip
@@ -255,7 +255,7 @@ def build(theme, orders, notes):
         done = [t0 + SCAN + SETTLE for t0 in scans.get(i, [])]
 
         # visibility windows
-        def visible_after(starts):
+        def visible_after(starts, win=win, i=i):
             """Visible from each start until the slip leaves; plus the opening frame if this order owns it."""
             w = []
             for a, b in win:
@@ -298,7 +298,7 @@ def build(theme, orders, notes):
                 hx, hw = (sx + 2, sw - 4)
                 if name == "row":
                     hx, hw = (sx + 2, 186) if nm == "date" else (sx + 190, sw - 192)
-                g.append(f'<rect class="{cls}h{nm}" x="{hx}" y="{sy + top + (2 if top else 2)}" width="{hw}" height="{h - 2}" fill="{c["hl"]}" opacity="0"/>')
+                g.append(f'<rect class="{cls}h{nm}" x="{hx}" y="{sy + top + 2}" width="{hw}" height="{h - 2}" fill="{c["hl"]}" opacity="0"/>')
             if top:
                 g.append(f'<rect x="{sx}" y="{sy + top}" width="{sw}" height="2" fill="{c["pink"]}"/>')
         g.append(f'<rect x="{sx + 188}" y="{sy + 98}" width="2" height="58" fill="{c["pink"]}"/>')
@@ -351,8 +351,8 @@ def build(theme, orders, notes):
             left = fx + fw - width - 12
             if tx + advance(dirpart + fname, 11, F["monob"]) > left - 12:
                 raise ValueError("Leave a gap between the filename and its status")
-            g = [f'<rect x="{left:.1f}" y="{fy + 9}" width="{width:.1f}" height="26" '
-                 f'rx="4" fill="{c["file"]}" stroke="{c["line"]}"/>',
+            g = [(f'<rect x="{left:.1f}" y="{fy + 9}" width="{width:.1f}" height="26" '
+                  f'rx="4" fill="{c["file"]}" stroke="{c["line"]}"/>'),
                  text(mark, left + pad, fy + 26, label_size, F["monob"], color),
                  text(word, left + width - pad, fy + 26, label_size, F["monob"], c["ink"], anchor="end")]
             o.append(f'<g class="{cls}{state}">' + "".join(g) + "</g>")
@@ -368,7 +368,7 @@ def build(theme, orders, notes):
                 parts.append(text(s, x, ly + n * step, size, F["monob"] if kind == "head" else F["mono"], col))
                 x += advance(s, size, F["mono"])
             g.append(f'<g class="{cls}l{n}">' + "".join(parts) + "</g>")
-        o.append(f'<g clip-path="url(#win)">' + "".join(g) + "</g>")
+        o.append('<g clip-path="url(#win)">' + "".join(g) + "</g>")
 
     # Leave a dedicated footer below the outlined Markdown sample.
     o.append(f'<g clip-path="url(#win)"><rect x="{fx}" y="{fy + fh - 46}" width="{fw}" height="46" fill="url(#fadev)"/></g>')
@@ -388,14 +388,16 @@ def build(theme, orders, notes):
     return "".join(o)
 
 
-orders = json.load(open(os.path.join(ROOT, "tools", "samples.json"), encoding="utf-8"))["orders"]
+with open(os.path.join(ROOT, "tools", "samples.json"), encoding="utf-8") as fh:
+    orders = json.load(fh)["orders"]
 notes = {}
 for dirpath, _, files in os.walk(os.path.join(ROOT, "docs", "samples", "Orders")):
     for name in files:
         if not name.endswith(".md"):
             continue
         p = os.path.join(dirpath, name)
-        notes[os.path.relpath(p, os.path.join(ROOT, "docs", "samples")).replace(os.sep, "/")] = open(p, encoding="utf-8").read()
+        with open(p, encoding="utf-8") as fh:
+            notes[os.path.relpath(p, os.path.join(ROOT, "docs", "samples")).replace(os.sep, "/")] = fh.read()
 for theme in THEMES:
     _glyphs.clear()
     path = os.path.join(OUT, f"slip-{theme}.svg")

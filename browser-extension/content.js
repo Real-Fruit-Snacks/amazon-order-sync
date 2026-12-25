@@ -679,7 +679,6 @@ const jitterSleep = (minMs, maxMs) =>
     sleep(Math.round(minMs + Math.random() * (maxMs - minMs)));
 const BOT_WAIT = () => jitterSleep(3000, 6000);      // between per-item scrapes
 const BOT_RETRY = () => jitterSleep(2000, 3500);     // inconclusive review retry
-const BOT_SETTLE = () => jitterSleep(2000, 4000);    // page-load settle
 const BOT_NAV = () => jitterSleep(4000, 7000);       // pagination / year nav
 
 async function fetchProductDetails(url) {

@@ -109,7 +109,6 @@ export function render(orders, notes) {
         const rel = Object.keys(notes).find((k) => k.endsWith(`/Order-${o.order_id}.md`));
         if (!rel) throw new Error(`no note for ${o.order_id}`);
         const folder = rel.slice(0, rel.lastIndexOf('/'));
-        const [, year, month] = folder.split('/');
         const file = rel.slice(rel.lastIndexOf('/') + 1);
         const bars = barcode(o.order_id);
         const items = o.items.map((it) => {

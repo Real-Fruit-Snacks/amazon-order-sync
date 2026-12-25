@@ -264,13 +264,11 @@ async function startServer(kind, { config = {}, env = {} } = {}) {
 // Masking and snapshots
 // ---------------------------------------------------------------------------
 
-function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-
 function maskString(s, ctx) {
     let out = unversion(s);
     for (const m of Object.values(ctx.mocks ?? {})) if (m?.url) out = out.split(m.url).join('<MOCK>');
     // Node prints an error's stack; the class name stays, the frames go.
-    out = out.replace(/\n    at [^\n]*/g, '');
+    out = out.replace(/\n {4}at [^\n]*/g, '');
     for (const p of [ctx.dir, ctx.dir.replace(/\\/g, '/'), ctx.dir.replace(/\\/g, '\\\\')]) {
         out = out.split(p).join('<DIR>');
     }
