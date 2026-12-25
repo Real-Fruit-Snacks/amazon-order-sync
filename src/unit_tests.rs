@@ -135,6 +135,11 @@ fn endpoint(base: &str) -> Endpoint {
     Endpoint { base_url: base.to_string(), timeout_ms: 300, wait_scale: 0.0 }
 }
 
+/// For tests that count requests: on a busy computer the short timeout can add a retry.
+fn patient_endpoint(base: &str) -> Endpoint {
+    Endpoint { timeout_ms: 10_000, ..endpoint(base) }
+}
+
 fn gcfg(dir: &Path, base: &str, limit: i64) -> GeminiConfig {
     GeminiConfig {
         api_key: "fake-key".into(),
@@ -770,6 +775,7 @@ fn the_gemini_key_is_sent_in_a_header_only() {
     let mock = Mock::new(|n, _, _| if n == 0 { json_reply(503, json!({})) } else { draft_reply("T", "B") });
     let mut cfg = gcfg(t.path(), &mock.url, 10);
     cfg.api_key = " fake-key ".into();
+    cfg.endpoint = patient_endpoint(&mock.url);
     gen(&cfg, &item("Widget", None), 5.0);
     assert_eq!(*mock.keys.lock().unwrap(), ["fake-key", "fake-key"], "a retry carries it too");
     for (url, body) in mock.calls.lock().unwrap().iter() {
