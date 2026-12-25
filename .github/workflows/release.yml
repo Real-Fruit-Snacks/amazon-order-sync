@@ -325,3 +325,24 @@ jobs:
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
+  attest:
+    # Signs a record of where the packages were built. Separate from the build, so the code
+    # being built never holds the signing permission.
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: aos-*
+          merge-multiple: true
+          path: release
+      - name: Check the checksums
+        run: cd release && sha256sum -c SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS.txt
