@@ -238,9 +238,13 @@ fn is_timeout(t: &ureq::Transport) -> bool {
     s.contains("timed out") || s.contains("timeout")
 }
 
-fn post(url: &str, body: &str, timeout_ms: u64) -> Attempt {
+/// The API key goes in this header, never in the address: addresses end up in
+/// proxy logs and error messages.
+const KEY_HEADER: &str = "x-goog-api-key";
+
+fn post(url: &str, api_key: &str, body: &str, timeout_ms: u64) -> Attempt {
     let agent = store::agent(Duration::from_millis(timeout_ms));
-    match agent.post(url).set("Content-Type", "application/json").send_string(body) {
+    match agent.post(url).set("Content-Type", "application/json").set(KEY_HEADER, api_key).send_string(body) {
         Ok(r) => {
             let status = r.status();
             match r.into_string() {
@@ -376,14 +380,14 @@ fn generate_inner(
         "contents": [{ "parts": [{ "text": prompt }] }],
         "generationConfig": { "responseMimeType": "application/json", "temperature": js::jnum(cfg.temperature) }
     }));
-    let url = format!("{}/v1beta/models/{}:generateContent?key={}", cfg.endpoint.base_url, model, js::trim(&cfg.api_key));
+    let url = format!("{}/v1beta/models/{}:generateContent", cfg.endpoint.base_url, model);
     let mut last: Option<(u16, String)> = None;
     let mut retry = 0;
     while retry < 3 {
         if !cfg.notes_path.as_os_str().is_empty() {
             let _ = record_attempt(&cfg.notes_path);
         }
-        let (status, text) = match post(&url, &body, timeout_ms) {
+        let (status, text) = match post(&url, js::trim(&cfg.api_key), &body, timeout_ms) {
             Attempt::Status(s, t, timeout_text) => (s, timeout_text.unwrap_or(t)),
             Attempt::Transport(m) => return Err(m),
         };
@@ -442,9 +446,9 @@ fn generate_inner(
 
 /// GET /api/gemini-models: the models the key can call.
 pub fn list_models(api_key: &str, current: &str) -> (u16, Value) {
-    let url = format!("{}/v1beta/models?pageSize=100&key={}", base_url(), js::encode_uri_component(js::trim(api_key)));
+    let url = format!("{}/v1beta/models?pageSize=100", base_url());
     let agent = store::agent(Duration::from_secs(90));
-    let (status, text) = match agent.get(&url).call() {
+    let (status, text) = match agent.get(&url).set(KEY_HEADER, js::trim(api_key)).call() {
         Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
         Err(ureq::Error::Status(c, r)) => (c, r.into_string().unwrap_or_default()),
         Err(_) => return (502, json!({ "error": "fetch failed" })),

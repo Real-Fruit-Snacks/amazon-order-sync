@@ -127,10 +127,18 @@ function imageMock() {
 }
 
 // A scripted Gemini: `script` is a list of responses, one per generateContent call (the last
-// one repeats). Each request body is recorded.
+// one repeats). Each request body is recorded. The key is recorded apart from the address:
+// the Node.js server put it in the address and the app sends it in a header.
 async function geminiMock(script) {
     const calls = [];
+    const keys = [];
     const mock = await startMock((req, res) => {
+        const target = new URL(req.url, 'http://mock');
+        const header = req.headers['x-goog-api-key'];
+        const inUrl = target.searchParams.get('key');
+        target.searchParams.delete('key');
+        const url = target.pathname + target.search;
+        keys.push({ url, key: header ?? inUrl, header: header !== undefined, address: inUrl !== null });
         let body = '';
         req.on('data', (d) => { body += d; });
         req.on('end', async () => {
@@ -153,7 +161,7 @@ async function geminiMock(script) {
                     .replace(/(# Shape for THIS review[^\n]*\n)[^\n]*\n/, '$1<SHAPE>\n')
                     .replace(/\n# My past reviews[\s\S]*?---END MY PAST REVIEWS---\n/, '<SAMPLES>');
             }
-            calls.push({ url: req.url.replace(/key=[^&]*/, 'key=<KEY>'), body: prompt });
+            calls.push({ url, body: prompt });
             const step = script[Math.min(i, script.length - 1)];
             if (step.hang) { await sleep(step.hang); }
             if (res.destroyed) return;
@@ -163,7 +171,7 @@ async function geminiMock(script) {
             }));
         });
     });
-    return { ...mock, calls };
+    return { ...mock, calls, keys };
 }
 
 // ---------------------------------------------------------------------------
@@ -337,7 +345,12 @@ async function both(opts, script, { compareLogs = false } = {}) {
             const extra = await script(ctx);
             const result = { transcript: ctx.transcript, files: await snapshot(ctx) };
             if (extra !== undefined) result.extra = mask(extra, ctx);
-            if (mocks.gemini) result.gemini = mocks.gemini.calls.map((c) => mask(c, ctx));
+            if (mocks.gemini) {
+                result.gemini = mocks.gemini.calls.map((c) => mask(c, ctx));
+                result.geminiKeys = mocks.gemini.keys.map(({ url, key }) => ({ url, key }));
+                assert.ok(mocks.gemini.keys.every((k) => k.header === (kind === 'rust') && k.address === (kind === 'node')),
+                    'the app sends the key in a header and never in the address');
+            }
             if (compareLogs) {
                 const logs = (await ctx.call('GET', '/api/logs', undefined, {}, { record: false })).json;
                 // Repeats of one line (the waiting ticks) collapse: how many land
@@ -641,6 +654,8 @@ test('parity: Gemini drafts, retries, budget and prompts', { skip: SKIP }, async
     // The regenerate call's shape and voice samples rotate on a random seed: compare it
     // without those two sections, and every sync-time prompt exactly (above).
     assert.ok(result.node.gemini.length > 10);
+    assert.ok(result.rust.geminiKeys.every((k) => k.key === 'test-key'));
+    assert.ok(result.rust.geminiKeys.some((k) => k.url === '/v1beta/models?pageSize=100'));
 });
 
 test('parity: headless runs with a fake browser', { skip: SKIP_HEADLESS }, async () => {

@@ -74,6 +74,8 @@ fn draft_reply(title: &str, text: &str) -> Reply {
 struct Mock {
     url: String,
     calls: Arc<Mutex<Vec<(String, String)>>>,
+    /// The x-goog-api-key header of each request.
+    keys: Arc<Mutex<Vec<String>>>,
     server: Arc<tiny_http::Server>,
 }
 
@@ -82,11 +84,14 @@ impl Mock {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let (s, c, h) = (Arc::clone(&server), Arc::clone(&calls), Arc::new(handler));
+        let keys = Arc::new(Mutex::new(Vec::new()));
+        let (s, c, k, h) = (Arc::clone(&server), Arc::clone(&calls), Arc::clone(&keys), Arc::new(handler));
         std::thread::spawn(move || {
             for mut req in s.incoming_requests() {
                 let mut body = String::new();
                 let _ = req.as_reader().read_to_string(&mut body);
+                let key = req.headers().iter().find(|h| h.field.equiv("x-goog-api-key"));
+                k.lock().unwrap().push(key.map(|h| h.value.to_string()).unwrap_or_default());
                 let n = {
                     let mut c = c.lock().unwrap();
                     c.push((req.url().to_string(), body.clone()));
@@ -113,7 +118,7 @@ impl Mock {
                 });
             }
         });
-        Mock { url, calls, server }
+        Mock { url, calls, keys, server }
     }
     fn count(&self) -> usize {
         self.calls.lock().unwrap().len()
@@ -718,6 +723,20 @@ fn t46_429_then_200() {
     assert_eq!((d.title, d.text), (json!("Retry Title"), json!("Retry Body")));
     assert_eq!(mock.count(), 2);
     assert_eq!(gemini::load_usage(t.path()).used, 2, "the 429 and the 200 both count");
+}
+
+#[test]
+fn the_gemini_key_is_sent_in_a_header_only() {
+    let t = TempDir::new("gkey");
+    let mock = Mock::new(|n, _, _| if n == 0 { json_reply(503, json!({})) } else { draft_reply("T", "B") });
+    let mut cfg = gcfg(t.path(), &mock.url, 10);
+    cfg.api_key = " fake-key ".into();
+    gen(&cfg, &item("Widget", None), 5.0);
+    assert_eq!(*mock.keys.lock().unwrap(), ["fake-key", "fake-key"], "a retry carries it too");
+    for (url, body) in mock.calls.lock().unwrap().iter() {
+        assert!(url.ends_with(":generateContent"), "{}", url);
+        assert!(!body.contains("fake-key"));
+    }
 }
 
 #[test]
