@@ -257,9 +257,11 @@ pub fn handle(app: &App, mut request: tiny_http::Request) {
         r.headers = h;
         r
     };
+    // No web page may show the dashboard in a frame, and a browser must not guess at a type.
+    let protect = [("Content-Security-Policy", "frame-ancestors 'none'"), ("X-Content-Type-Options", "nosniff")];
 
     let mut out = tiny_http::Response::from_data(resp.body).with_status_code(resp.status);
-    for (k, v) in resp.headers {
+    for (k, v) in resp.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).chain(protect) {
         if let Ok(h) = tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()) {
             out.add_header(h);
         }

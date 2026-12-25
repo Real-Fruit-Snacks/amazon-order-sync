@@ -892,6 +892,18 @@ test('25b. requests naming another Host are refused', async () => {
     assert.equal(await get(`127.0.0.1:${port}`), 200);
 });
 
+test('25c. no page may frame the dashboard, and types are never guessed', async () => {
+    for (const [path, status] of [['/', 200], ['/ui/dashboard.js', 200], ['/api/health', 200], ['/api/nothing', 404], ['/assets/none.png', 404]]) {
+        const r = await api(path);
+        assert.equal(r.status, status, path);
+        assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'none'", path);
+        assert.equal(r.headers.get('x-content-type-options'), 'nosniff', path);
+    }
+    const refused = await api('/', { headers: { Origin: 'https://evil.example' } });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('content-security-policy'), "frame-ancestors 'none'");
+});
+
 // Case 26: repeatCount — the same ASIN in two orders flags both items.
 test('26. repeatCount counts distinct orders per ASIN', async () => {
     const asin = 'B0REPEAT1X';
