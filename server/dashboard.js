@@ -337,6 +337,7 @@ function voteStats() {
     const m = new Map();
     for (const { item, votes } of list) {
       const k = keyFn(item);
+      if (!k) continue;
       const e = m.get(k) || { sum: 0, n: 0 };
       e.sum += votes;
       e.n++;
@@ -354,7 +355,7 @@ function voteStats() {
   return {
     list,
     bestTone: bestOf(it => it.tone || 'balanced'),
-    bestRating: bestOf(it => String(clampRating(it.rating) || 5))
+    bestRating: bestOf(it => clampRating(it.rating))
   };
 }
 
@@ -1422,6 +1423,17 @@ function renderBulkBar(slot) {
       progress.textContent = 'Save your edited drafts first.';
       return;
     }
+    const ratingOverride = clampRating(ratingSel.value);
+    const ratingFor = key => {
+      const item = findReview(key) || {};
+      return ratingOverride || clampRating(item.draftRating) || clampRating(item.rating);
+    };
+    const unrated = kind === 'regen' ? keys.filter(key => !ratingFor(key)).length : 0;
+    if (unrated) {
+      progress.textContent = 'Choose a rating first: ' + unrated + ' of ' + keys.length + ' selected ' +
+        (unrated === 1 ? 'has' : 'have') + ' none.';
+      return;
+    }
     if (kind === 'regen' && keys.some(key => {
       const item = findReview(key);
       return item && (item.hasDraft || item.reviewTitle || item.reviewText);
@@ -1429,7 +1441,6 @@ function renderBulkBar(slot) {
       'This will replace the saved titles and review text for the selected items.', 'Replace drafts')) return;
     state.bulkBusy = true;
     for (const el of document.querySelectorAll('#panel-review .review-card, #panel-review .chipbar, .loadmore')) el.inert = true;
-    const ratingOverride = clampRating(ratingSel.value);
     const tone = toneSel.value;
     setBusy(true);
     const failures = [];
@@ -1440,9 +1451,7 @@ function renderBulkBar(slot) {
         if (kind === 'mark') {
           await markPostedRaw(key, true);
         } else {
-          const rating = ratingOverride ||
-            clampRating((findReview(key) || {}).rating) || 5;
-          await regenerateReview(key, rating, tone);
+          await regenerateReview(key, ratingFor(key), tone);
         }
         delete state.edits[key]; // v1.7.2 (§20.6): success — drop the unsaved edit
       } catch (e) {
@@ -1575,9 +1584,9 @@ function renderReviewCard(order, item, bulkSlot, index) {
   updateCounter();
   textInput.addEventListener('input', () => { autoGrow(textInput); updateCounter(); recordEdit(); });
 
-  // Star-rating picker (1–5); defaults to the draft's rating, else 5.
+  // Star-rating picker (1–5); starts at the draft's rating, or empty until one is chosen.
   // v1.7.2 (§20.6): an unsaved rating edit wins over the server value.
-  let rating = (edit && clampRating(edit.rating)) || clampRating(item.draftRating) || clampRating(item.rating) || 5;
+  let rating = (edit && clampRating(edit.rating)) || clampRating(item.draftRating) || clampRating(item.rating);
   const ratingRow = el('div', 'field-row');
   ratingRow.appendChild(el('span', 'field-label', 'Rating'));
   const stars = el('div', 'stars');
@@ -1587,7 +1596,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
   const paintStars = () => {
     for (let i = 0; i < starBtns.length; i++) {
       starBtns[i].classList.toggle('on', i < rating);
-      starBtns[i].tabIndex = i + 1 === rating ? 0 : -1;
+      starBtns[i].tabIndex = i + 1 === (rating || 1) ? 0 : -1;
       starBtns[i].setAttribute('aria-checked', String(i + 1 === rating));
     }
   };
@@ -1652,7 +1661,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
     try {
       const data = await saveReview(key, titleInput.value, textInput.value, rating);
       item.reviewTitle = titleInput.value;
-      item.draftRating = String(rating);
+      item.draftRating = rating ? String(rating) : '';
       item.reviewText = textInput.value;
       item.hasDraft = textInput.value.trim().length > 0;
       delete state.edits[key]; // v1.7.2 (§20.6): saved — drop the edit
@@ -1674,6 +1683,11 @@ function renderReviewCard(order, item, bulkSlot, index) {
   // explicit user choice sticks for the session.
   const toneSel = makeToneSelect({ kind: 'card', key });
   regenBtn.addEventListener('click', async () => {
+    if (!rating) {
+      setStatus('warn', 'Choose a star rating first.', true);
+      starBtns[0].focus();
+      return;
+    }
     if ((state.edits[key] || item.hasDraft || item.reviewTitle || item.reviewText) &&
         !await confirmDestructive('Replace this draft?',
           'Regenerating replaces the saved title, review and any unsaved edits to this draft.', 'Replace draft')) return;
@@ -1696,7 +1710,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
       if (data.fallback) {
         setStatus('warn', 'Fallback draft — Gemini unavailable', true);
       } else {
-        setStatus('ok', 'Draft regenerated');
+        setStatus('ok', 'Draft regenerated. Rewrite it before you use it.', true);
       }
     } catch (e) {
       setStatus('err', 'Regenerate failed (' + e.message + ')', true);

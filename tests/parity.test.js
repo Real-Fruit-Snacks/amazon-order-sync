@@ -64,6 +64,44 @@ const HOOKS = [
     ]
 ];
 
+// Where the app differs from v2.3.0 on purpose, the reference is changed the same way, so that
+// everything around the difference is still compared exactly. The app leaves the star rating to
+// the owner: v2.3.0 made one up from the product number when the note held none.
+const DIFFERENCES = [
+    [
+        "                const autoRating = defaultRatingForAsin(item.asin);",
+        "                const autoRating = Number((/\\*\\*Rating:\\*\\*[ \\t]*([1-5])(?!\\d)/.exec(templateReviewContent) || [])[1]) || null;"
+    ],
+    [
+        "aiReviewContent = `**Rating:** ${autoRating}\\n**Title:**",
+        "aiReviewContent = `${autoRating ? `**Rating:** ${autoRating}\\n` : ''}**Title:**"
+    ],
+    [
+        "    const stars = normalizeRating(rating);\n\n    // v1.7.0 (§18.5): daily quota gate.",
+        "    const stars = rating === null ? null : normalizeRating(rating);\n\n    // v1.7.0 (§18.5): daily quota gate."
+    ],
+    [
+        "            return { ...fallbackReview(item, stars), fallback: true };",
+        "            return stars === null ? { title: '', text: '' } : { ...fallbackReview(item, stars), fallback: true };"
+    ],
+    [
+        "Requested star rating: ${stars} stars",
+        "Requested star rating: ${stars === null ? 'none yet. The customer has not rated this product. Give good and bad points equal weight, and do not state or imply a rating.' : `${stars} stars`}"
+    ],
+    [
+        "    const shape = shapeForSeed(shapeSeed);",
+        "    const shape = rating === null ? shapeForSeed(shapeSeed).replace('explain why the product still earns its rating', 'explain what the product does well') : shapeForSeed(shapeSeed);"
+    ],
+    [
+        "                    rating = draftRatingMatch ? Number(draftRatingMatch[1]) : defaultRatingForAsin(safeAsin);",
+        "                    if (!draftRatingMatch) { sendJson(res, 400, { error: 'Choose a star rating first' }); return; }\n                    rating = Number(draftRatingMatch[1]);"
+    ],
+    [
+        "                'Review drafts fall back to templates until midnight.',",
+        "                'Sync writes no new review drafts until midnight.',"
+    ]
+];
+
 async function prepareReference() {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'aos-parity-ref-'));
     const files = execFileSync('git', ['ls-tree', '-r', '--name-only', REF, 'server', 'browser-extension'], { cwd: ROOT })
@@ -75,7 +113,7 @@ async function prepareReference() {
     }
     const js = path.join(dir, 'server', 'server.js');
     let src = (await fsp.readFile(js, 'utf8')).replace(/\r\n/g, '\n');
-    for (const [a, b] of HOOKS) {
+    for (const [a, b] of [...HOOKS, ...DIFFERENCES]) {
         if (!src.includes(a)) throw new Error(`${REF}:server/server.js no longer has: ${a.slice(0, 80)}`);
         src = src.replace(a, () => b);
     }
@@ -306,6 +344,8 @@ async function snapshot(ctx) {
             const p = path.join(dir, e.name);
             if (e.isDirectory()) { await walk(p); continue; }
             const rel = path.relative(ctx.notes, p).split(path.sep).join('/').replace(/\.tmp-\d+-[0-9a-f]+$/, '.tmp-<X>');
+            // The app's record of the drafts it generated, so that it never offers an unedited one.
+            if (ctx.kind === 'rust' && rel === '.generated-drafts.json') continue;
             const buf = await fsp.readFile(p);
             if (rel.endsWith('.json') || rel === '.daemon.lock') {
                 let j;
@@ -637,7 +677,7 @@ test('parity: Gemini drafts, retries, budget and prompts', { skip: SKIP }, async
         await s.call('POST', '/api/sync', { order_id: '888-1', date: 'January 5, 2026', total: '$9', status: 'Delivered', ship_to: 'X', items });
         await s.call('POST', '/api/regenerate-review', { asin: 'B0GEMINI01', rating: 3, tone: 'enthusiastic', model: 'gemini-other' });
         await s.call('GET', '/api/gemini-usage');
-        // The budget runs out: drafts fall back to the templates.
+        // The budget runs out: sync leaves new items empty and Regenerate writes a template.
         await s.call('POST', '/api/sync', { order_id: '888-2', date: 'January 6, 2026', total: '$9', status: 'Delivered', ship_to: 'X',
             items: [{ asin: 'B0BUDGET01', name: 'Budget 1' }, { asin: 'B0BUDGET02', name: 'Budget 2' }, { asin: 'B0BUDGET03', name: 'Budget 3' }] });
         await s.call('POST', '/api/regenerate-review', { asin: 'B0BUDGET01', rating: 1 });

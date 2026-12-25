@@ -99,7 +99,7 @@ When you sync again, the server updates the order details and preserves reviews,
 |---|---|
 | `src/` | The program, in Rust: the server (writes the notes, caches images, serves the dashboard and the API at `http://127.0.0.1:27483`) and, on Windows, the tray app around it (notifications, menu for sync, login, notes and logs) |
 | `server/dashboard.*` | Local dashboard with spend by month, orders, price drops, repeat purchases, review drafts, sync status, CSV/JSON export, backfill import. Built into the program, with its fonts and icons |
-| `browser-extension/` | Reads your Amazon order pages and sends them to the server; fills Amazon's review form from a saved draft for you to edit and post |
+| `browser-extension/` | Reads your Amazon order pages and sends them to the server; fills Amazon's review form from a draft you have edited, for you to check and post |
 | `install.ps1`, `install.sh` | Installers for Windows (tray app, start with Windows) and Linux (systemd user service) |
 | Headless sync | On a schedule the server runs your browser headless with the extension, after a one-time login |
 | Review drafts | Optional. With a Gemini key, a draft review per item that you rewrite in your own words before posting |

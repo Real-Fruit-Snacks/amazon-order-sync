@@ -618,7 +618,7 @@ if (!AOS_HEADLESS_HASH && !AOS_REVIEW_CHECK_HASH &&
                     
                     setTimeout(() => clearInterval(tryInject), 10000);
                 } else {
-                    logStatus("No AI review found in local server for this ASIN.");
+                    logStatus(data.error || "No AI review found in local server for this ASIN.");
                 }
             }).catch(e => logStatus("Failed to contact local server for Auto-Fill: " + e.message));
     }

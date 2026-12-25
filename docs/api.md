@@ -6,13 +6,13 @@ The server listens on `http://127.0.0.1:27483` (the `port` setting). It answers 
 | Route                        | Purpose                                                          |
 | ---------------------------- | ---------------------------------------------------------------- |
 | `GET /api/check?order_id=`   | Whether an order note exists and is complete (extension).        |
-| `GET /api/get-review?asin=`  | Fetch one item's saved review draft (extension auto-fill).       |
+| `GET /api/get-review?asin=`  | Fetch one item's saved review draft (extension auto-fill). 404 with the reason while the text is still as the app wrote it. |
 | `POST /api/sync`             | Create/update an order note (5 MB limit).                        |
 | `GET /api/archive-summary`   | Local note count and latest file modification time, `{count, modified}`. The timestamp is in Unix milliseconds or `null` for an empty archive. No order details are returned. |
 | `GET /api/orders`            | Parsed JSON of every order note (dashboard). Meta includes `lastSyncAt`, `syncReminderDays`, `priceDrops`, `missingReviews` (confirmed removed reviews: `asin`, `name`, `orderId`, `since`), `gemini` (`used`, `limit`, `remaining`, `day`), `reviewCutoffDays`, and `headless` (`enabled`, `running`, `loginBlocked`, `runStartedAt`, `lastRunAt`, `lastResult`, `lastError`, `ordersSynced`, `intervalHours`, `browserFound`, `history`, `lastReviewCheckAt`, `lastOptions`, `guidance`); items include `helpfulVotes`, `tone`, `listingPrice`, `repeatCount`, `reviewMissing`, and `beyondCutoff`. |
 | `POST /api/mark-posted`      | Tick/untick an item's `Posted to Amazon?` checkbox.              |
 | `POST /api/save-review`      | Rewrite one item's draft title/body, checkbox preserved.         |
-| `POST /api/regenerate-review`| Regenerate the AI draft at a chosen rating; optional `tone` (`balanced`, `concise`, `enthusiastic`, `critical`; default `balanced`). |
+| `POST /api/regenerate-review`| Regenerate the AI draft at a chosen `rating` (1-5). Without one it uses the rating in the note, or answers 400 when there is none; optional `tone` (`balanced`, `concise`, `enthusiastic`, `critical`; default `balanced`). |
 | `POST /api/import-backfill`  | Import "Request My Data" CSV exports (raw `text/csv` or JSON `{files:[...]}`, 50 MB limit). |
 | `GET /api/export.csv`        | Flat RFC-4180 CSV of all items (download).                       |
 | `GET /api/export.json`       | Full parsed structure incl. review text (download).              |

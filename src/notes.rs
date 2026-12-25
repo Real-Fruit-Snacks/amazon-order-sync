@@ -250,15 +250,6 @@ fn first_unit(c: char) -> u32 {
     c.encode_utf16(&mut buf)[0] as u32
 }
 
-pub fn default_rating_for_asin(asin: &str) -> i64 {
-    let sum: u64 = asin.chars().map(|c| first_unit(c) as u64).sum();
-    if sum % 10 < 4 {
-        4
-    } else {
-        5
-    }
-}
-
 pub const REVIEW_SHAPES: [&str; 6] = [
     "Open with the single most useful concrete detail (a measurement, a texture, a behaviour you noticed), then widen out. Put the drawback in the middle. No closing recommendation; end on a specific observation.",
     "Open with the drawback, stated plainly in one sentence, then explain why the product still earns its rating. End with who it suits.",
@@ -386,6 +377,23 @@ pub fn without_placeholder(block: &str) -> String {
     let r = re(r"^> \*Write your review for this item below\.\.\.\*[ \t]*\r?\n?", "m");
     let out = js::replace_str(r, block, false, "");
     js::trim(&out).to_string()
+}
+
+/// The star rating written in a review, if there is one.
+pub fn written_rating(review: &str) -> Option<f64> {
+    find(re(r"\*\*Rating:\*\*[ \t]*([1-5])(?!\d)", ""), review).and_then(|m| m.group(review, 1).and_then(|r| r.parse().ok()))
+}
+
+/// Identifies a draft by its words, so that spacing, punctuation and capitals do not count as
+/// an edit. Stops where the review ends in a note. None when there are no words.
+pub fn draft_key(text: &str) -> Option<String> {
+    let end = ["\n- [", "\n---"].iter().filter_map(|stop| text.find(stop)).min().unwrap_or(text.len());
+    let words: String = text[..end].chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    if words.is_empty() {
+        return None;
+    }
+    let hash = words.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    Some(format!("{:016x}", hash))
 }
 
 pub fn has_review_content(block: &str) -> bool {
@@ -805,7 +813,7 @@ pub fn guidance_for(err: &str) -> Value {
     if err.contains("gemini-limit") {
         return g(
             "Daily Gemini request budget reached.",
-            &["Review drafts fall back to templates until midnight.", "Raise geminiDailyLimit if your AI Studio tier allows."],
+            &["Sync writes no new review drafts until midnight.", "Raise geminiDailyLimit if your AI Studio tier allows."],
         );
     }
     json!({ "message": err, "steps": [] })

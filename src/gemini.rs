@@ -143,7 +143,15 @@ fn tone_directive(tone: &str) -> Option<&'static str> {
 
 pub const VALID_TONES: [&str; 4] = ["balanced", "concise", "enthusiastic", "critical"];
 
-fn build_prompt(item: &ReviewItem, stars: i64, shape: &str, tone: &str, voice_of_customer: &str, voice_samples: &str) -> String {
+fn build_prompt(item: &ReviewItem, stars: Option<i64>, shape: &str, tone: &str, voice_of_customer: &str, voice_samples: &str) -> String {
+    let (rating, shape) = match stars {
+        Some(n) => (format!("{} stars", n), shape.to_string()),
+        None => (
+            "none yet. The customer has not rated this product. Give good and bad points equal weight, and do not state or imply a rating."
+                .into(),
+            shape.replace("explain why the product still earns its rating", "explain what the product does well"),
+        ),
+    };
     let tone_line = tone_directive(tone).map(|d| format!("{}\n", d)).unwrap_or_default();
     format!(
         r#"You are a specialized writing assistant that produces honest, detailed customer product reviews. Your goals are: (1) comply with Amazon's customer review guidelines, (2) sound like a real customer, not AI (Never use any "—"  when writing), (3) be specific and helpful, (4) never mislead, (5) suggest a title, and (6) never put URLs or links in the output.
@@ -195,7 +203,7 @@ Also never use these stock constructions: "One thing that could be better is", "
 Titles must be specific to this product (a detail, a result, or a comparison), never generic praise. Do not open with "I bought" / "I purchased" / "I started using".
 
 # Inputs
-Requested star rating: {stars} stars
+Requested star rating: {rating}
 {tone_line}Product Name: {name}
 Brand: {brand}
 Features: {features}
@@ -206,7 +214,7 @@ CRITICAL: You MUST return a valid JSON object in this exact format:
 {{"title": "your generated title", "text": "your complete generated review text"}}
 "#,
         shape = shape,
-        stars = stars,
+        rating = rating,
         tone_line = tone_line,
         name = to_str(item.name.as_ref()),
         brand = to_str(item.brand.as_ref()),
@@ -268,12 +276,12 @@ fn post(url: &str, api_key: &str, body: &str, timeout_ms: u64) -> Attempt {
     }
 }
 
-/// rating is 1-5; top_reviews the voice-of-customer quotes; tone one of
+/// rating is the owner's, 1-5, or None before they have chosen one; top_reviews the voice-of-customer quotes; tone one of
 /// VALID_TONES. Returns an empty draft when there is no key or the call fails.
 pub fn generate_review(
     cfg: &GeminiConfig,
     item: &ReviewItem,
-    rating: f64,
+    rating: Option<f64>,
     top_reviews: &[String],
     tone: &str,
     shape_seed: Option<u32>,
@@ -294,7 +302,7 @@ pub fn generate_review(
     if api_key.is_empty() {
         return Draft::empty();
     }
-    let stars = notes::normalize_rating(rating);
+    let stars = rating.map(notes::normalize_rating);
     let notes_path_set = !cfg.notes_path.as_os_str().is_empty();
 
     if notes_path_set {
@@ -304,8 +312,10 @@ pub fn generate_review(
         if usage.used >= limit {
             if marks.0.as_deref() != Some(usage.day.as_str()) {
                 marks.0 = Some(usage.day.clone());
-                log!("Gemini daily limit reached ({}/{}); review drafts fall back to templates until midnight.", usage.used, limit);
+                log!("Gemini daily limit reached ({}/{}); sync writes no new review drafts until midnight.", usage.used, limit);
             }
+            // The templates each argue for a rating, so there is none to use without one.
+            let Some(stars) = stars else { return Draft::empty() };
             let (t, x) = notes::fallback_review(stars as f64);
             return Draft { title: json!(t), text: json!(x), fallback: true };
         }
@@ -333,7 +343,7 @@ pub fn generate_review(
 fn generate_inner(
     cfg: &GeminiConfig,
     item: &ReviewItem,
-    stars: i64,
+    stars: Option<i64>,
     top_reviews: &[String],
     tone: &str,
     seed: u32,

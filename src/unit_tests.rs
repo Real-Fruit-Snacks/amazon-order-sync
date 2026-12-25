@@ -158,7 +158,7 @@ fn item(name: &str, asin: Option<&str>) -> ReviewItem {
 }
 
 fn gen(cfg: &GeminiConfig, it: &ReviewItem, rating: f64) -> Draft {
-    gemini::generate_review(cfg, it, rating, &[], "balanced", None, &Vec::new)
+    gemini::generate_review(cfg, it, Some(rating), &[], "balanced", None, &Vec::new)
 }
 
 fn store_with(dir: &Path, extra: Value) -> Store {
@@ -281,14 +281,22 @@ fn cached_images_follow_the_note_directory_only() {
 }
 
 #[test]
-fn t10_default_rating_is_stable_4_or_5() {
-    for a in ["B0DEMOAAA1", "B0DEMOBBB2", "B000000000", "B0-ABC123", "X", "B0DEMOCCC3", "B07XYZ9876", "a1", "ZZZZZZZZZZZZ"] {
-        let r = notes::default_rating_for_asin(a);
-        assert!(r == 4 || r == 5);
-        assert_eq!(notes::default_rating_for_asin(a), r);
+fn t10_a_rating_is_read_only_where_one_is_written() {
+    assert_eq!(notes::written_rating("**Rating:** 3\n**Title:** T"), Some(3.0));
+    for unrated in ["**Title:** T\n**Review:** 5 stars", notes::PLACEHOLDER, "**Rating:** \n5", "**Rating:** 0", "**Rating:** 45", ""] {
+        assert_eq!(notes::written_rating(unrated), None, "{:?}", unrated);
     }
-    let sum: u32 = "B0DEMOAAA1".chars().map(|c| c as u32).sum();
-    assert_eq!(notes::default_rating_for_asin("B0DEMOAAA1"), if sum % 10 < 4 { 4 } else { 5 });
+}
+
+#[test]
+fn a_draft_is_known_by_its_words() {
+    let key = |s: &str| notes::draft_key(s).unwrap();
+    let draft = "It\u{2019}s quiet, and the 2 m cable reaches.\n\nNo fan noise.";
+    assert_eq!(key(draft), key("It's quiet \u{2014} and the 2 m cable reaches.\r\nNo FAN noise!"));
+    assert_ne!(key(draft), key("It\u{2019}s quiet, and the 3 m cable reaches.\n\nNo fan noise."));
+    assert_eq!(key("Body\n---\nrest"), key("Body"), "a note ends the review at a rule");
+    assert_ne!(key("Très bien"), key("Tres bien"));
+    assert_eq!(notes::draft_key(" -- ... "), None);
 }
 
 #[test]
@@ -823,7 +831,7 @@ fn t86_shape_reaches_the_prompt() {
     while notes::shape_for_seed(seed) == expected {
         seed += 1;
     }
-    gemini::generate_review(&cfg, &item("W", Some("B0AAAAAAA1")), 5.0, &[], "balanced", Some(seed), &Vec::new);
+    gemini::generate_review(&cfg, &item("W", Some("B0AAAAAAA1")), Some(5.0), &[], "balanced", Some(seed), &Vec::new);
     let p = prompt(&mock, 1);
     assert!(p.contains(notes::shape_for_seed(seed)) && !p.contains(expected), "a seed override changes the shape");
 }
@@ -859,10 +867,9 @@ fn t84_resync_retries_over_placeholder_and_template() {
     assert!(note_text(&store, id).contains("**Title:** First"));
 
     let file = store.find_order_file(id).unwrap();
-    let template = "**Rating:** 4\n**Title:** Good overall, one small gripe\n**Review:** Happy with it overall: it handles the main job well and feels well made. There is one small thing I would tweak, but it does not change my recommendation.";
+    let template = "**Rating:** 2\n**Title:** Good overall, one small gripe\n**Review:** Happy with it overall: it handles the main job well and feels well made. There is one small thing I would tweak, but it does not change my recommendation.";
     let content = std::fs::read_to_string(&file).unwrap();
-    let content =
-        js::replace_str(js::re(r"\*\*Rating:\*\* \d\n\*\*Title:\*\* First\n\*\*Review:\*\* AI body First", ""), &content, false, template);
+    let content = js::replace_str(js::re(r"\*\*Title:\*\* First\n\*\*Review:\*\* AI body First", ""), &content, false, template);
     assert!(content.contains("Good overall, one small gripe"));
     std::fs::write(&file, content).unwrap();
     assert!(notes::is_template_draft(template));
@@ -873,7 +880,7 @@ fn t84_resync_retries_over_placeholder_and_template() {
     set("ok", "Third");
     sync(&store, payload());
     let fin = note_text(&store, id);
-    assert!(fin.contains("**Title:** Third"));
+    assert!(fin.contains("**Rating:** 2\n**Title:** Third"), "the owner's rating stays with the new draft");
     assert!(!fin.contains("Good overall, one small gripe"));
 }
 
@@ -912,7 +919,7 @@ fn t85_model_temperature_and_style_exemplars() {
             features: Some(json!("- f")),
             asin: Some(json!("B0STYLEDD4")),
         },
-        4.0,
+        Some(4.0),
         &[],
         "balanced",
         None,
@@ -931,10 +938,119 @@ fn t85_model_temperature_and_style_exemplars() {
 
     let mut plain = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "styleExemplars": false }));
     plain.gemini_endpoint = endpoint(&mock.url);
-    plain.generate_review(&ReviewItem { name: Some(json!("W")), ..Default::default() }, 5.0, &[], "balanced", None);
+    plain.generate_review(&ReviewItem { name: Some(json!("W")), ..Default::default() }, Some(5.0), &[], "balanced", None);
     let (url, body) = mock.calls.lock().unwrap().last().unwrap().clone();
     assert!(!body.contains("BEGIN MY PAST REVIEWS"));
     assert!(url.contains("/models/gemini-3.1-flash-lite:generateContent"));
+}
+
+#[test]
+fn sync_drafts_leave_the_rating_to_the_owner() {
+    let _g = global();
+    let t = TempDir::new("unrated");
+    let mock = Mock::new(|n, _, _| draft_reply(&format!("Title {}", n), &format!("Body {}", n)));
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 2 }));
+    store.gemini_endpoint = patient_endpoint(&mock.url);
+    let prompt = |n: usize| {
+        let body = js::json_parse(&mock.calls.lock().unwrap()[n].1).unwrap();
+        body["contents"][0]["parts"][0]["text"].as_str().unwrap().to_string()
+    };
+    let sync_one = |id: &str, asin: &str| sync(&store, order(id, json!([widget(asin)])));
+
+    sync_one("7-1", "B0UNRATED1");
+    let note = note_text(&store, "7-1");
+    assert!(note.contains("**Title:** Title 0\n**Review:** Body 0"), "{}", note);
+    assert!(!note.contains("**Rating:**"), "{}", note);
+    assert!(prompt(0).contains("\nRequested star rating: none yet."));
+    assert!(!prompt(0).contains("still earns its rating"));
+
+    // A rating typed into the empty review is the owner's: it is kept, and the draft is told.
+    std::fs::create_dir_all(t.path().join("Orders/2026/08-August")).unwrap();
+    let bare = store_with(t.path(), json!({}));
+    sync(&bare, order("7-2", json!([widget("B0RATED001")])));
+    let file = store.find_order_file("7-2").unwrap();
+    let typed = std::fs::read_to_string(&file).unwrap().replace("**Rating:** \n", "**Rating:** 2\n");
+    std::fs::write(&file, &typed).unwrap();
+    sync(&bare, order("7-2", json!([widget("B0RATED001")])));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), typed, "kept without a key too");
+    sync_one("7-2", "B0RATED001");
+    assert!(note_text(&store, "7-2").contains("**Rating:** 2\n**Title:** Title 1"));
+    assert!(prompt(1).contains("\nRequested star rating: 2 stars\n"));
+
+    // At the daily limit there is no rating to pick a template by.
+    sync_one("7-3", "B0UNRATED3");
+    assert!(note_text(&store, "7-3").contains(notes::PLACEHOLDER));
+    assert_eq!(mock.count(), 2);
+}
+
+fn offered(store: &Store, asin: &str) -> Value {
+    let reply = http::find_review(store, asin);
+    let body = js::json_parse(&String::from_utf8_lossy(&reply.body)).unwrap();
+    assert_eq!(reply.status == 200, body.get("error").is_none());
+    body
+}
+
+#[test]
+fn an_unedited_draft_never_reaches_the_review_form() {
+    let t = TempDir::new("unedited");
+    let mock = Mock::new(|_, _, _| draft_reply("Quiet fan", "Quiet at night.\n\nThe cord is short."));
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 10 }));
+    store.gemini_endpoint = patient_endpoint(&mock.url);
+    let untouched = json!({ "error": "This draft has not been edited yet. Rewrite it in your own words, then reload this page." });
+
+    sync(&store, order("8-1", json!([widget("B0FILL0001")])));
+    assert_eq!(offered(&store, "B0FILL0001"), untouched);
+    assert_eq!(offered(&store, "B0FILL0009")["error"], "Review not found or not generated yet");
+
+    // Saving it as it is, or with a rating and a title, is not an edit of the review.
+    let file = store.find_order_file("8-1").unwrap();
+    let generated = std::fs::read_to_string(&file).unwrap();
+    let save = |text: &str| {
+        let note = notes::update_review_block(&generated, "B0FILL0001", "My title", text, Some(3.0)).unwrap();
+        store.write_markdown_atomic(&file, &note).unwrap();
+    };
+    save("Quiet at night.\n\nThe cord is short.");
+    assert_eq!(offered(&store, "B0FILL0001"), untouched);
+    save("Quiet at night. The cord is too short for my desk.");
+    let own = json!({ "title": "My title", "text": "Quiet at night. The cord is too short for my desk.", "rating": 3 });
+    assert_eq!(offered(&store, "B0FILL0001"), own);
+    // Editing the file by hand counts too, and leaves the stars alone when there is no rating.
+    std::fs::write(&file, generated.replace("Quiet at night.", "Loud at night.")).unwrap();
+    assert_eq!(offered(&store, "B0FILL0001")["rating"], "");
+
+    // Nor is a template: they come from the app as well.
+    let (title, text) = notes::fallback_review(5.0);
+    let note = notes::update_review_block(&generated, "B0FILL0001", &title, &text, Some(5.0)).unwrap();
+    store.write_markdown_atomic(&file, &note).unwrap();
+    assert_eq!(offered(&store, "B0FILL0001"), untouched);
+}
+
+#[test]
+fn drafts_from_an_earlier_version_count_as_unedited_once() {
+    let t = TempDir::new("earlier");
+    let store = store_with(t.path(), json!({}));
+    let record = t.path().join(".generated-drafts.json");
+    let write = |id: &str, asin: &str, text: &str, posted: bool| {
+        sync(&store, order(id, json!([widget(asin)])));
+        let note = notes::update_review_block(&note_text(&store, id), asin, "T", text, Some(4.0)).unwrap();
+        store.write_markdown_atomic(&store.find_order_file(id).unwrap(), &notes::set_checkbox(&note, asin, posted).0).unwrap();
+        store.invalidate_scan_cache();
+    };
+    write("9-1", "B0EARLIER1", "Written by an earlier version.", false);
+    write("9-2", "B0EARLIER2", "Already posted.", true);
+
+    store.record_earlier_drafts();
+    assert!(!record.exists(), "without a Gemini key every draft is the owner's");
+    assert_eq!(offered(&store, "B0EARLIER1")["title"], "T");
+
+    std::fs::write(t.path().join(".gemini-usage.json"), "{\"day\":\"2026-01-01\",\"used\":1}\n").unwrap();
+    store.record_earlier_drafts();
+    assert!(offered(&store, "B0EARLIER1")["error"].is_string());
+    assert_eq!(offered(&store, "B0EARLIER2")["title"], "T");
+
+    write("9-3", "B0EARLIER3", "My own words, after the update.", false);
+    store.record_earlier_drafts();
+    assert_eq!(offered(&store, "B0EARLIER3")["title"], "T", "only the first start looks back");
 }
 
 // ---------------------------------------------------------------------------

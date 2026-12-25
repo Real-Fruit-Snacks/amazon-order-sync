@@ -83,9 +83,9 @@ pub struct App {
 }
 
 pub struct Resp {
-    status: u16,
+    pub status: u16,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub body: Vec<u8>,
 }
 
 impl Resp {
@@ -757,7 +757,9 @@ fn analyze_order(store: &Store, order_id: &str) -> Resp {
     Resp::json(200, &json!({ "complete": true, "exists": true, "existingItems": existing }))
 }
 
-fn find_review(store: &Store, asin: &str) -> Resp {
+/// The draft the extension fills Amazon's form with. One that nobody has edited is not offered.
+pub fn find_review(store: &Store, asin: &str) -> Resp {
+    let mut unedited = false;
     for file in store.notes_with_asin(asin) {
         let Ok(content) = store::read_text(&file) else {
             return err(500, "read failed");
@@ -778,12 +780,19 @@ fn find_review(store: &Store, asin: &str) -> Resp {
             let title = js::trim(t.group(block, 1).unwrap_or("")).to_string();
             let text = js::trim(r.group(block, 1).unwrap_or("")).to_string();
             if !title.is_empty() && !text.is_empty() && !text.contains("Write your review for this item below") {
+                if store.is_unedited_draft(&text) {
+                    unedited = true;
+                    continue;
+                }
                 let rating = js::find(js::re(r"\*\*Rating:\*\*[ \t]*([1-5])(?!\d)", ""), block)
                     .map(|m| json!(m.group(block, 1).unwrap_or("0").parse::<i64>().unwrap_or(0)))
                     .unwrap_or(json!(""));
                 return Resp::json(200, &json!({ "title": title, "text": text, "rating": rating }));
             }
         }
+    }
+    if unedited {
+        return err(404, "This draft has not been edited yet. Rewrite it in your own words, then reload this page.");
     }
     err(404, "Review not found or not generated yet")
 }
@@ -827,9 +836,9 @@ fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     let rating_v = match rating {
         Some(r) => r,
         None => {
-            let r = js::find(js::re(r"\*\*Rating:\*\*\s*([1-5])(?!\d)", ""), block)
-                .map(|m| m.group(block, 1).unwrap_or("5").parse::<f64>().unwrap_or(5.0))
-                .unwrap_or_else(|| notes::default_rating_for_asin(&safe) as f64);
+            let Some(r) = notes::written_rating(block) else {
+                return Ok(err(400, "Choose a star rating first"));
+            };
             rating = Some(r);
             r
         }
@@ -863,10 +872,11 @@ fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
             let seed = notes::seed_from_string(&format!("{}:{}:{}", safe, now_ms(), js::num_to_string(r)));
             let item =
                 ReviewItem { name: Some(json!(name)), brand: Some(json!(brand)), features: Some(json!(features)), asin: Some(json!(safe)) };
-            let draft = gemini::generate_review(&cfg, &item, rating_v, &top, &tone, Some(seed), &|| store.style_exemplars_for());
+            let draft = gemini::generate_review(&cfg, &item, Some(rating_v), &top, &tone, Some(seed), &|| store.style_exemplars_for());
             title = draft.title.clone();
             text = draft.text.clone();
             if !draft.fallback && js_truthy(Some(&draft.text)) {
+                store.remember_generated_draft(&to_str(Some(&text)));
                 fallback = false;
             }
         }

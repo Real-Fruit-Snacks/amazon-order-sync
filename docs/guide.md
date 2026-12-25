@@ -107,8 +107,8 @@ skipped.
 The daemon counts every actual Gemini API attempt (rate-limit retries
 included) in `<notesPath>/.gemini-usage.json`, resetting at midnight. When the
 count reaches `geminiDailyLimit` (default `1000` — set it to your AI Studio
-tier's daily quota) review drafts fall back to templates until the day rolls
-over; a warning is logged once per run from 80% usage. The dashboard's SYNC
+tier's daily quota) sync writes no new review drafts until the day rolls over,
+and **Regenerate** writes a short template at the rating you chose. A warning is logged once per run from 80% usage. The dashboard's SYNC
 tab shows live usage.
 
 ## Usage
@@ -320,16 +320,26 @@ your own experience of the product, set the rating you'd give it, and submit
 it on Amazon yourself.
 
 1. With a Gemini key configured, the server drafts a review for each
-   delivered item that has none. Without a key, or to start from scratch,
+   delivered item that has none. The draft carries no star rating: that is
+   yours to give. Without a key, or to start from scratch,
    type under the `> *Write your review for this item below...*` line in the
    note; the placeholder line is dropped on the next sync and your text kept.
 2. Rewrite the draft in the dashboard's Reviews tab (title, text and
-   star rating) and press **Save draft**, or edit the note.
+   star rating) and press **Save draft**, or edit the note. **Regenerate**
+   writes a new draft at the rating you choose.
 3. Press **Leave review on Amazon**. On Amazon's review page the extension
-   fills in your saved title, text and rating; check them, then submit.
+   fills in your saved title, text and rating; check them, then submit. It
+   leaves the form empty while the review text is still word for word what the
+   app wrote, and leaves the stars alone until you have chosen a rating.
 4. On the next sync the extension finds the posted review, imports what you
    actually posted (title, text, rating) and ticks `- [x] Posted to Amazon?`.
    Re-syncing never overwrites an existing review or a checked box.
+
+The app keeps a fingerprint of each draft it writes in
+`<notesPath>/.generated-drafts.json` and compares the letters and digits. The
+first time this version opens notes that already hold Gemini drafts, it cannot
+tell which of them you have edited, so it counts every draft that is not posted
+as unedited. Change a word in the ones you have finished.
 
 ## Windows tray menu
 

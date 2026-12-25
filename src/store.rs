@@ -165,6 +165,7 @@ pub struct Store {
     /// Note file name -> where the last walk found it.
     order_files: Mutex<HashMap<String, PathBuf>>,
     listed_asins: Mutex<HashMap<PathBuf, ListedAsins>>,
+    generated_drafts: Mutex<()>,
 }
 
 pub fn notify(msg: &str) {
@@ -200,6 +201,7 @@ impl Store {
             scan: Mutex::new(ScanCache::default()),
             order_files: Mutex::new(HashMap::new()),
             listed_asins: Mutex::new(HashMap::new()),
+            generated_drafts: Mutex::new(()),
         }
     }
 
@@ -579,7 +581,14 @@ impl Store {
         items
     }
 
-    pub fn generate_review(&self, item: &ReviewItem, rating: f64, top_reviews: &[String], tone: &str, shape_seed: Option<u32>) -> Draft {
+    pub fn generate_review(
+        &self,
+        item: &ReviewItem,
+        rating: Option<f64>,
+        top_reviews: &[String],
+        tone: &str,
+        shape_seed: Option<u32>,
+    ) -> Draft {
         let cfg = self.gemini_config();
         gemini::generate_review(&cfg, item, rating, top_reviews, tone, shape_seed, &|| self.style_exemplars_for())
     }
@@ -661,10 +670,12 @@ impl Store {
             let mut ai_review = String::new();
             let mut template_review = String::new();
             let mut already_posted = false;
+            let mut owner_rating = None;
 
             if !existing.is_empty() {
                 if let Some(block) = blocks.iter().find(|b| b.contains(&asin_s) && b.contains(notes::REVIEW_HEADER)) {
                     if let Some(own_raw) = notes::existing_review(block) {
+                        owner_rating = notes::written_rating(&own_raw);
                         let own = notes::without_placeholder(&own_raw);
                         if notes::has_review_content(&own) {
                             if !self.gemini_api_key.is_empty() && notes::is_template_draft(&own) {
@@ -722,20 +733,18 @@ impl Store {
 
             if !is_posted && ai_review.is_empty() && !self.gemini_api_key.is_empty() && generate_drafts {
                 let asin_key = to_str_or_empty(prop(item, "asin"));
-                let auto_rating = notes::default_rating_for_asin(&asin_key);
                 let top: Vec<String> = context
                     .get(&asin_key)
                     .and_then(|v| v.as_array())
                     .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
                     .unwrap_or_default();
-                let draft = self.generate_review(&ReviewItem::from_payload(item), auto_rating as f64, &top, "balanced", None);
+                let draft = self.generate_review(&ReviewItem::from_payload(item), owner_rating, &top, "balanced", None);
                 if js_truthy(Some(&draft.text)) {
-                    ai_review = format!(
-                        "**Rating:** {}\n**Title:** {}\n**Review:** {}",
-                        auto_rating,
-                        to_str(Some(&draft.title)),
-                        to_str(Some(&draft.text))
-                    );
+                    let text = to_str(Some(&draft.text));
+                    self.remember_generated_draft(&text);
+                    // The rating is the owner's to give: write only one that was already there.
+                    let rating = owner_rating.map(|r| format!("**Rating:** {}\n", r)).unwrap_or_default();
+                    ai_review = format!("{}**Title:** {}\n**Review:** {}", rating, to_str(Some(&draft.title)), text);
                 }
             }
             if ai_review.is_empty() && !template_review.is_empty() {
@@ -752,6 +761,8 @@ impl Store {
                 format!("**Title:** {}\n**Review:** {}", t, notes::safe_review_text(&to_str_or_empty(prop(item, "review_text"))))
             } else if !ai_review.is_empty() {
                 ai_review
+            } else if let Some(r) = owner_rating {
+                notes::PLACEHOLDER.replace("**Rating:** ", &format!("**Rating:** {}", r))
             } else {
                 notes::PLACEHOLDER.to_string()
             };
@@ -784,6 +795,61 @@ impl Store {
             target.parent().and_then(|dir| dir.strip_prefix(self.vault_path("Orders")).ok()).map_or(0, |rel| rel.components().count());
         let content = notes::build_note(payload, &extras, depth);
         self.write_markdown_atomic(&target, &content).map_err(|e| io_msg(&e))
+    }
+
+    // ------------------------------------------------------------------
+    // Generated drafts: the extension fills Amazon's form only from words
+    // the owner has changed or written.
+    // ------------------------------------------------------------------
+
+    fn generated_drafts_file(&self) -> PathBuf {
+        self.notes_path.join(".generated-drafts.json")
+    }
+
+    fn load_generated_drafts(&self) -> Vec<String> {
+        let saved = read_text(&self.generated_drafts_file()).ok().and_then(|t| js::json_parse(&t));
+        let keys = saved.as_ref().and_then(|v| v.as_array());
+        keys.map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default()
+    }
+
+    fn save_generated_drafts(&self, keys: &[String]) {
+        let body = js::stringify(&json!(keys)) + "\n";
+        if let Err(e) = write_atomic(&self.generated_drafts_file(), body.as_bytes(), false) {
+            elog!("Failed to record a generated draft: {}", io_msg(&e));
+        }
+    }
+
+    pub fn remember_generated_draft(&self, text: &str) {
+        let Some(key) = notes::draft_key(text) else { return };
+        let _lock = self.generated_drafts.lock().unwrap();
+        let mut keys = self.load_generated_drafts();
+        if !keys.contains(&key) {
+            keys.push(key);
+            self.save_generated_drafts(&keys);
+        }
+    }
+
+    /// Whether `text` is still word for word what the app wrote: a Gemini draft or a template.
+    pub fn is_unedited_draft(&self, text: &str) -> bool {
+        let Some(key) = notes::draft_key(text) else { return false };
+        notes::FALLBACK_REVIEWS.iter().any(|(_, body)| notes::draft_key(body).as_ref() == Some(&key))
+            || self.load_generated_drafts().contains(&key)
+    }
+
+    /// Earlier versions did not record what they generated. The first time this one opens notes
+    /// that have had Gemini drafts, count every draft that is not posted yet as unedited.
+    pub fn record_earlier_drafts(&self) {
+        let _lock = self.generated_drafts.lock().unwrap();
+        if self.generated_drafts_file().exists() || !gemini::usage_path(&self.notes_path).exists() {
+            return;
+        }
+        let mut keys = Vec::new();
+        for order in self.scan_notes() {
+            for item in order["items"].as_array().into_iter().flatten().filter(|i| i["posted"] == json!(false)) {
+                keys.extend(item["reviewText"].as_str().and_then(notes::draft_key));
+            }
+        }
+        self.save_generated_drafts(&keys);
     }
 
     // ------------------------------------------------------------------

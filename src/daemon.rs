@@ -115,6 +115,7 @@ pub fn start(on_shutdown: Arc<dyn Fn() + Send + Sync>) -> Result<Arc<Running>, S
 
     acquire_instance_lock(&cfg.notes_path, cfg.port).map_err(StartError::Locked)?;
     store.ensure_folder_exists("Orders");
+    store.record_earlier_drafts();
 
     let server = match tiny_http::Server::http(("127.0.0.1", cfg.port)) {
         Ok(s) => Arc::new(s),

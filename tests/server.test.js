@@ -589,7 +589,12 @@ test('17. tone persists through regenerate and save-review', async () => {
     let note = await fsp.readFile(notePath, 'utf8');
     assert.ok(!note.includes('tone:'), 'fresh sync must not invent a tone line');
 
-    const regen = await api('/api/regenerate-review', postJson({ asin: asin1, tone: 'concise' }));
+    const unrated = await api('/api/regenerate-review', postJson({ asin: asin1, tone: 'concise' }));
+    assert.equal(unrated.status, 400);
+    assert.equal(unrated.body.error, 'Choose a star rating first');
+    assert.equal(await fsp.readFile(notePath, 'utf8'), note, 'a refusal changes nothing');
+
+    const regen = await api('/api/regenerate-review', postJson({ asin: asin1, rating: 4, tone: 'concise' }));
     assert.equal(regen.status, 200);
     assert.equal(regen.body.tone, 'concise');
 

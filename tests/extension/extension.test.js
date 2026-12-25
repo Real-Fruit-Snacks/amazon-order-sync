@@ -394,12 +394,13 @@ test('a draft without a rating leaves the stars alone', { skip: SKIP }, async ()
     assert.deepEqual(clicked, []);
 });
 
-test('the form stays empty when there is no draft', { skip: SKIP }, async () => {
+test('the form stays empty when there is no draft to use', { skip: SKIP }, async () => {
     const page = open(REVIEW_URL, REVIEW_FORM, {
-        server: { '/api/get-review': { status: 404, json: { error: 'Review not found or not generated yet' } } }
+        server: { '/api/get-review': { status: 404, json: { error: 'This draft has not been edited yet.' } } }
     });
     const clicked = clicks(page);
     await page.clock.pass(12);
+    assert.match(page.logs(), /This draft has not been edited yet\./, 'and says why');
     assert.equal(page.document.querySelector('[name=reviewTitle]').value, '');
     assert.equal(page.document.querySelector('[name=reviewText]').value, '');
     assert.deepEqual(clicked, []);
