@@ -3,6 +3,19 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.2.0] — 2026-12-25
+
+Your own words stay yours: a sync no longer overwrites a note you saved while it was waiting, and the extension fills Amazon's review form only from text you have changed.
+
+- Reviews you finished before this update count as unedited, so the extension leaves Amazon's form empty for them. Change one word in each and save it, and the form is filled again. The dashboard marks each one.
+- Drafts no longer come with a star rating. Choose your own. Earlier versions gave every draft 4 or 5 stars themselves, so check the ratings on drafts you have not posted.
+- A note saved while a sync or **Regenerate** waits for Gemini keeps what you saved. Earlier versions could replace it. A sync also leaves a second, newer copy of a note alone.
+- Scheduled syncs, review checks and the login window can use the Amazon store you shop at. Set `marketplace` in `config.json`, then run **Set up Amazon login** once.
+- A web page can no longer start a sync with a link to Amazon or put the dashboard in a frame. The extension runs only on Amazon's order, review and sign-in pages and needs one permission less.
+- The Gemini key is sent in a header instead of the address, where proxies and error messages could record it.
+- Looking up orders and drafts no longer rereads every note. The background pictures are 42% smaller and look the same.
+- Updated the dependencies with published advisories. `gh attestation verify` now checks where a download was built.
+
 ## [3.1.1] — 2026-12-21
 
 - Switching dashboard views, selecting a month and showing older reviews keep nearby controls in place. The header and order details wrap at larger text sizes.

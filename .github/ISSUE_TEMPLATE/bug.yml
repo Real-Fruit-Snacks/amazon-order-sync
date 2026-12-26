@@ -13,7 +13,7 @@ body:
     attributes:
       label: Version
       description: Check the dashboard footer and the version in your browser’s extensions manager.
-      placeholder: "v3.1.1"
+      placeholder: "v3.2.0"
     validations:
       required: true
   - type: input
