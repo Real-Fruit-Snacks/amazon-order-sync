@@ -109,6 +109,13 @@ test('a rating in the note is shown and kept', { skip: SKIP }, async () => {
     assert.equal(sent[0].rating, 2);
 });
 
+test('a review that is not clear in the note is not shown, and the card says why', { skip: SKIP }, async () => {
+    const { cards: [card] } = await reviews([draft('B0FAKE0001', { hasDraft: false, reviewTitle: '', reviewText: '', unclear: true })]);
+    const words = card.querySelector('textarea');
+    assert.equal(words.value, '');
+    assert.match(words.placeholder, /^The note does not say clearly where this review begins and ends\./);
+});
+
 // The line that says why Amazon's form stays empty, or '' when it is not shown.
 const unedited = card => { const note = card.querySelector('.unedited'); return note.hidden ? '' : note.textContent; };
 

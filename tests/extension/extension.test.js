@@ -418,6 +418,7 @@ test('a scheduled run saves the page and reports how many orders it sent', { ski
     await page.clock.run(() => page.sent('/api/headless-complete').length > 0);
     assert.deepEqual(page.sent('/api/headless-complete'), [{ ok: true, processed: 1 }], 'an order the server refused does not count');
     assert.ok(page.sent('/api/client-log').flatMap(b => b.lines).some(l => l.includes('Processing Order 111-1111111-1111111')));
+    assert.match(page.logs(), /Failed to sync Order 222.*\(HTTP status 500\)\. disk full/, 'and the log says why');
 });
 
 test('a scheduled run keeps its count and its limits across pages', { skip: SKIP }, async () => {
