@@ -7,7 +7,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Looking up notes is faster, and a sync keeps more of what you type or change in a note.
 
-- Checks and imports are faster with thousands of notes on an NTFS drive. In a test with 5,000 notes, 100 new orders took about 4 seconds instead of 10 to 11. Saving a review no longer makes the dashboard read every note again.
+- Checks and imports are faster with thousands of notes on an NTFS drive. In a test with 5,000 notes, 100 new orders took about 5 seconds instead of 8. Saving a review no longer makes the dashboard read every note again.
 - Everything you type under **My Review** is kept at the next sync, also when you deleted the checkbox or the link. What you typed above the link or below the checkbox stays there.
 - Before the app writes over a note, it checks that everything of yours is still there and with the same product. If not, it leaves the note as it is and names the line. This goes for a sync, for saving, marking and **Regenerate**, and for the review check. Earlier versions could drop a review, or give it and its checkbox to the product next to it, after you had deleted a heading or a link.
 - Properties and comments that you add to a note stay at a sync, and so do features you changed. A sync no longer drops a line or a picture that you put elsewhere in the note, such as below the order's total. It asks you to move it first.
