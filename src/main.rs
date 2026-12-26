@@ -6,14 +6,19 @@
 mod backfill;
 mod config;
 mod daemon;
+mod folders;
 mod gemini;
 mod headless;
 mod http;
 mod js;
 mod jsdate;
+mod lists;
 mod logbuf;
 mod notes;
+mod owned;
+mod sections;
 mod store;
+mod swap;
 #[cfg(windows)]
 mod tray;
 #[cfg(test)]

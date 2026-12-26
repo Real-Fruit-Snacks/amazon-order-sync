@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "AmazonOrderSync";
-const REVIEWS_URL: &str = "https://www.amazon.com/review/review-your-purchases/";
+const REVIEWS_PATH: &str = "review/review-your-purchases/";
 const APP_ICON_ID: usize = 1; // Same icon group Explorer uses (tray/app.rc).
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -105,6 +105,7 @@ struct Settings {
     port: u16,
     notes_path: PathBuf,
     notifications: bool,
+    marketplace: &'static str,
 }
 
 fn default_notes() -> PathBuf {
@@ -113,7 +114,8 @@ fn default_notes() -> PathBuf {
 
 fn load_settings() -> Settings {
     let path = config::config_path_from_env();
-    let mut s = Settings { port: config::DEFAULT_PORT, notes_path: default_notes(), notifications: true };
+    let mut s =
+        Settings { port: config::DEFAULT_PORT, notes_path: default_notes(), notifications: true, marketplace: config::MARKETPLACES[0] };
     let Ok(bytes) = std::fs::read(&path) else { return s };
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -123,6 +125,7 @@ fn load_settings() -> Settings {
             if let Some(p) = js::json_is_int(v.get("port")).filter(|p| *p > 0 && *p < 65536) {
                 s.port = p as u16;
             }
+            s.marketplace = config::marketplace(v.get("marketplace")).unwrap_or(s.marketplace);
             if let Some(Value::String(n)) = v.get("notesPath") {
                 if !n.trim().is_empty() {
                     s.notes_path = config::expand_home(n);
@@ -413,7 +416,8 @@ fn safe(what: &str, ok: bool) {
 }
 
 fn open_reviews() {
-    safe("open the browser", shell_open(REVIEWS_URL, None));
+    let marketplace = with_tray(|t| t.settings.marketplace).unwrap_or(config::MARKETPLACES[0]);
+    safe("open the browser", shell_open(&format!("https://www.{}/{}", marketplace, REVIEWS_PATH), None));
 }
 
 fn open_dashboard(view: &str) {

@@ -1,0 +1,197 @@
+//! Writing a note while editors, sync programs and backups may be at work on the same one. The
+//! last look and the write go through one open file. So they are about the same file, wherever it
+//! is by then, and whatever another program has put in its place stays as it is.
+//!
+//! On Windows nobody else can write, move, replace or delete the file between the two. Other
+//! systems have no such lock: there, what a program writes into this very file in the moment
+//! between them is lost.
+
+use crate::store::{file_name_str, tmp_path, transient};
+use std::fs::File;
+use std::io::{Error, ErrorKind, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{RwLock, RwLockReadGuard};
+use std::time::Duration;
+
+#[derive(Debug)]
+pub enum Failed {
+    /// Another program has written, made, moved or removed the file meanwhile.
+    Changed,
+    Io(Error),
+    /// The file has only a part of the text. This says where the whole is.
+    Half(String),
+}
+
+static WRITING: RwLock<()> = RwLock::new(());
+
+/// While this is held the app writes over no file, so that it never reads one that is half new.
+pub fn reading() -> RwLockReadGuard<'static, ()> {
+    WRITING.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Write `new` to `path`, where `old` stands. Without an old text there must be no file yet.
+pub fn replace(path: &Path, old: Option<&str>, new: &str) -> Result<(), Failed> {
+    match old {
+        Some(old) => write_over(path, old, new, open),
+        None => create(path, new),
+    }
+}
+
+/// The new file gets its name when all is in it.
+fn create(path: &Path, new: &str) -> Result<(), Failed> {
+    let tmp = tmp_path(path);
+    let made = std::fs::write(&tmp, new).map_err(Failed::Io).and_then(|()| patiently(|| rename_new(&tmp, path).map_err(gone)));
+    if made.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    made
+}
+
+fn gone(e: Error) -> Failed {
+    if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists) {
+        Failed::Changed
+    } else {
+        Failed::Io(e)
+    }
+}
+
+/// An indexer, a virus scanner or an editor may have the file open for a moment.
+fn patiently(mut step: impl FnMut() -> Result<(), Failed>) -> Result<(), Failed> {
+    let mut tries = 0;
+    loop {
+        match step() {
+            Err(Failed::Io(e)) if tries < 7 && transient(&e) => tries += 1,
+            done => return done,
+        }
+        std::thread::sleep(Duration::from_millis(50 * tries));
+    }
+}
+
+/// `open` is a parameter for the tests.
+pub fn write_over(path: &Path, old: &str, new: &str, open: fn(&Path) -> std::io::Result<File>) -> Result<(), Failed> {
+    // The app or the computer can stop in the middle. Until the file is written, all of it is
+    // also beside it, under a name that people find.
+    let copy = copy_beside(path, new).map_err(Failed::Io)?;
+    let written = patiently(|| look_and_write(path, old, new, open));
+    if let Err(Failed::Half(why)) = written {
+        let all = "Only a part of the note was written. All of it is in the file";
+        return Err(Failed::Half(format!("{}. {} \"{}\" in the same folder.", why, all, file_name_str(&copy))));
+    }
+    let _ = patiently(|| std::fs::remove_file(&copy).map_err(Failed::Io));
+    written
+}
+
+fn copy_beside(path: &Path, text: &str) -> std::io::Result<PathBuf> {
+    let mut n = 1;
+    let (copy, mut file) = loop {
+        let number = if n > 1 { format!(" {}", n) } else { String::new() };
+        let copy = path.with_file_name(format!("{} (copy{}).txt", path.file_stem().unwrap_or_default().to_string_lossy(), number));
+        match File::create_new(&copy) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && n < 100 => n += 1,
+            made => break (copy, made?),
+        }
+    };
+    if let Err(e) = file.write_all(text.as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(&copy);
+        return Err(e);
+    }
+    // To the disk, before the note. Some drives cannot do that.
+    let _ = file.sync_all();
+    Ok(copy)
+}
+
+fn look_and_write(path: &Path, old: &str, new: &str, open: fn(&Path) -> std::io::Result<File>) -> Result<(), Failed> {
+    let _nobody_reads = WRITING.write().unwrap_or_else(|e| e.into_inner());
+    let mut file = open(path).map_err(gone)?;
+    let mut now = Vec::new();
+    file.read_to_end(&mut now).map_err(Failed::Io)?;
+    if now != old.as_bytes() {
+        let same = String::from_utf8_lossy(&now) == old;
+        let why = "it has characters that are not UTF-8. Save it as UTF-8 in your editor";
+        return Err(if same { Failed::Io(Error::new(ErrorKind::InvalidData, why)) } else { Failed::Changed });
+    }
+    if let Err(e) = fill(&mut file, new, old.len()) {
+        // Such as a full drive. The old text had room there.
+        return Err(if fill(&mut file, old, new.len()).is_ok() { Failed::Io(e) } else { Failed::Half(e.to_string()) });
+    }
+    // Where it was not locked, this may by now be a file that another program has moved, deleted or
+    // replaced. Then start again with the one that is there.
+    let there = std::fs::read(path).is_ok_and(|there| there == new.as_bytes());
+    if there {
+        Ok(())
+    } else {
+        Err(Failed::Changed)
+    }
+}
+
+/// Write a text over one of `before` bytes.
+fn fill(file: &mut File, text: &str, before: usize) -> std::io::Result<()> {
+    let mut all = text.as_bytes().to_vec();
+    // Whoever reads it before it is cut finds blank lines at its end, not the rest of the old text.
+    all.resize(before.max(text.len()), b'\n');
+    file.rewind()?;
+    file.write_all(&all)?;
+    file.set_len(text.len() as u64)?;
+    let _ = file.sync_all();
+    Ok(())
+}
+
+/// Open a file for reading and writing, while others can only read it.
+#[cfg(windows)]
+pub fn open(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    File::options().read(true).write(true).share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ).open(path)
+}
+
+#[cfg(not(windows))]
+pub fn open(path: &Path) -> std::io::Result<File> {
+    File::options().read(true).write(true).open(path)
+}
+
+/// Rename a file to a name that nothing has. Unlike `std::fs::rename` this never replaces one.
+#[cfg(windows)]
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Err(ErrorKind::InvalidInput.into()) };
+        // The full path in the form that may be longer than 260 characters. Some virtual drives
+        // cannot tell it.
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        Ok(dir.join(name).as_os_str().encode_wide().chain([0]).collect())
+    };
+    let (from, to) = (wide(from)?, wide(to)?);
+    // SAFETY: both are strings with a zero at the end that live until the call returns.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let (old, new) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+        const NO_REPLACE: libc::c_uint = 1;
+        // SAFETY: both are strings with a zero at the end that live until the call returns.
+        let done = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, old.as_ptr(), libc::AT_FDCWD, new.as_ptr(), NO_REPLACE) };
+        if done == 0 {
+            return Ok(());
+        }
+        let e = Error::last_os_error();
+        // Anything else can mean that this drive does not know such a rename.
+        if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists) {
+            return Err(e);
+        }
+    }
+    match std::fs::hard_link(from, to) {
+        Ok(()) => std::fs::remove_file(from),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
+        // Drives without such links.
+        Err(_) if std::fs::symlink_metadata(to).is_ok() => Err(ErrorKind::AlreadyExists.into()),
+        Err(_) => std::fs::rename(from, to),
+    }
+}

@@ -1520,7 +1520,7 @@ test('39. client-log: [ext]-prefixed lines in /api/logs, 400 on bad payloads', a
 // setFrontmatterArrayValue must not erase siblings — votes for index 1 then
 // index 0 leave BOTH entries in the note.
 test('41. descending vote writes: index 1 then index 0 keeps both votes (S2)', async () => {
-    const orderId = '111-8888888-1111111';
+    const orderId = '111-8888888-4141414';
     const asin1 = 'B0VSEQ001X';
     const asin2 = 'B0VSEQ002X';
     const mkItem = (asin, name) => ({
@@ -1694,7 +1694,7 @@ test('45. /api/check: unknown incomplete, synced complete with existingItems, mi
     const missing = await api('/api/check');
     assert.equal(missing.status, 400);
 
-    const orderId = '111-5555555-1111111';
+    const orderId = '111-4545454-1111111';
     const asin = 'B0CHECK001X';
     const syncRes = await api('/api/sync', postJson({
         order_id: orderId,

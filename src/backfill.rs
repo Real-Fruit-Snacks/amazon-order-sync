@@ -182,7 +182,7 @@ pub fn import_files(store: &Store, files: &[CsvFile]) -> Value {
                         "brand": "",
                         "current_price": format_backfill_price(col(r, "unit price"), qty, col(r, "currency")),
                         "link": "",
-                        "features": format!("- Quantity: {}\n- Source: Amazon data export", qty),
+                        "features": notes::imported_features(qty),
                         "image": "",
                     })
                 })
@@ -207,11 +207,12 @@ pub fn import_files(store: &Store, files: &[CsvFile]) -> Value {
                 "backfill": true,
                 "items": items,
             });
-            match store.create_or_update_order(&mut payload, false) {
-                Ok(()) => {
+            match store.create_order(&mut payload) {
+                Ok(true) => {
                     imported_orders += 1;
                     imported_items += n;
                 }
+                Ok(false) => skipped_existing += 1,
                 Err(e) => errors.push(format!("{}: order {}: {}", file.name, raw_id, e)),
             }
         }

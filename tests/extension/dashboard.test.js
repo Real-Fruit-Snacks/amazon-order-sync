@@ -71,6 +71,14 @@ const press = async (card, name) => {
     await settle();
 };
 
+test('the review link opens the configured store', { skip: SKIP }, async () => {
+    for (const [more, host] of [[{}, 'www.amazon.com'], [{ marketplace: 'amazon.co.uk' }, 'www.amazon.co.uk']]) {
+        const { cards: [card] } = await reviews([draft('B0FAKE0000')], { more });
+        const link = [...card.querySelectorAll('a')].find(a => a.textContent === 'Leave review on Amazon');
+        assert.equal(link.href, `https://${host}/review/create-review?asin=B0FAKE0000`);
+    }
+});
+
 test('a draft without a rating shows no stars and saves none', { skip: SKIP }, async () => {
     const { cards: [card], sent, errors } = await reviews([draft('B0FAKE0001')]);
     assert.deepEqual([lit(card), checked(card)], [0, 0]);
@@ -101,6 +109,13 @@ test('a rating in the note is shown and kept', { skip: SKIP }, async () => {
     assert.equal(sent[0].rating, 2);
 });
 
+test('a review that is not clear in the note is not shown, and the card says why', { skip: SKIP }, async () => {
+    const { cards: [card] } = await reviews([draft('B0FAKE0001', { hasDraft: false, reviewTitle: '', reviewText: '', unclear: true })]);
+    const words = card.querySelector('textarea');
+    assert.equal(words.value, '');
+    assert.match(words.placeholder, /^The note does not say clearly where this review begins and ends\./);
+});
+
 // The line that says why Amazon's form stays empty, or '' when it is not shown.
 const unedited = card => { const note = card.querySelector('.unedited'); return note.hidden ? '' : note.textContent; };
 
@@ -128,6 +143,19 @@ test('a problem with the record of drafts is shown, and so is a refused draft', 
     assert.match(panel.querySelector('.missing-notice').textContent, /cannot tell which reviews/);
     await press(card, 'Regenerate');
     assert.match(card.querySelector('.studio-status').textContent, /No draft was written\. The record is in use\./);
+});
+
+test('when a note cannot be changed, the page says why', { skip: SKIP }, async () => {
+    const failure = 'Order-7-1.md was not changed, because it is not clear which product "### Lamp" belongs to.';
+    const { window, cards: [card] } = await reviews([draft('B0FAKE0001')], { failure });
+    await press(card, 'Save draft');
+    assert.equal(card.querySelector('.studio-status').textContent, `Save failed (${failure})`);
+    await press(card, 'Mark posted');
+    assert.equal(window.document.getElementById('error').textContent, `Could not update the note (${failure})`);
+
+    window.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    await press(card, 'Save draft');
+    assert.match(card.querySelector('.studio-status').textContent, /the app does not answer/);
 });
 
 test('a bulk regenerate never makes up a rating', { skip: SKIP }, async () => {

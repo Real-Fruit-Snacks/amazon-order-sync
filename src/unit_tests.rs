@@ -12,13 +12,20 @@ use crate::js;
 use crate::jsdate;
 use crate::logbuf;
 use crate::notes;
+use crate::sections::Layout;
 use crate::store::{self, Store};
+use crate::swap;
 use serde_json::{json, Value};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+
+mod edited_notes;
+mod kept_words;
+mod typed_by_hand;
+mod untidy_notes;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -131,13 +138,9 @@ impl Drop for Mock {
     }
 }
 
+/// Patient, because many tests count requests: on a busy computer a short timeout adds a retry.
 fn endpoint(base: &str) -> Endpoint {
-    Endpoint { base_url: base.to_string(), timeout_ms: 300, wait_scale: 0.0 }
-}
-
-/// For tests that count requests: on a busy computer the short timeout can add a retry.
-fn patient_endpoint(base: &str) -> Endpoint {
-    Endpoint { timeout_ms: 10_000, ..endpoint(base) }
+    Endpoint { base_url: base.to_string(), timeout_ms: 10_000, wait_scale: 0.0 }
 }
 
 fn gcfg(dir: &Path, base: &str, limit: i64) -> GeminiConfig {
@@ -172,7 +175,6 @@ fn store_with(dir: &Path, extra: Value) -> Store {
 
 fn sync(store: &Store, mut payload: Value) {
     store.process_payload(&mut payload).unwrap();
-    store.invalidate_scan_cache();
 }
 
 /// A stand-in browser: sleeps (or exits with `exit`), on every OS.
@@ -263,6 +265,7 @@ fn t02_build_note_derives_assets_path() {
                 "image": "https://m.media-amazon.com/images/I/abc.jpg?_AC_SL1500_" }] }),
         &[],
         2,
+        "amazon.com",
     );
     assert!(note.contains("![image](../../assets/B0-ABC123.jpg)"), "{}", note);
     assert!(note.contains("asin: [\"B0-ABC123\"]"));
@@ -273,9 +276,9 @@ fn cached_images_follow_the_note_directory_only() {
     let payload = order("111-1234567-1234567", json!([{"asin":"B0TEST0001","name":"Lamp"}]));
     let picture = |url: &str| notes::ItemExtra { image: Some(Value::String(url.into())), ..Default::default() };
     for (depth, prefix) in [(0, ""), (1, "../"), (2, "../../")] {
-        let note = notes::build_note(&payload, &[picture("assets/B0TEST0001.png")], depth);
+        let note = notes::build_note(&payload, &[picture("assets/B0TEST0001.png")], depth, "amazon.com");
         assert!(note.contains(&format!("![image]({prefix}assets/B0TEST0001.png)")));
-        let remote = notes::build_note(&payload, &[picture("https://example.org/assets/lamp.png")], depth);
+        let remote = notes::build_note(&payload, &[picture("https://example.org/assets/lamp.png")], depth, "amazon.com");
         assert!(remote.contains("![image](https://example.org/assets/lamp.png)"));
     }
 }
@@ -294,7 +297,9 @@ fn a_draft_is_known_by_its_words() {
     let draft = "It\u{2019}s quiet, and the 2 m cable reaches.\n\nNo fan noise.";
     assert_eq!(key(draft), key("It's quiet \u{2014} and the 2 m cable reaches.\r\nNo FAN noise!"));
     assert_ne!(key(draft), key("It\u{2019}s quiet, and the 3 m cable reaches.\n\nNo fan noise."));
-    assert_eq!(key("Body\n---\nrest"), key("Body"), "a note ends the review at a rule");
+    // The whole text counts, also after a line that looks like the end of a review.
+    assert_ne!(key("Body\n---\nrest"), key("Body"));
+    assert_ne!(key("Body\n- [x] my own words"), key("Body"));
     assert_ne!(key("Très bien"), key("Tres bien"));
     assert_eq!(notes::draft_key(" -- ... "), None);
 }
@@ -329,6 +334,77 @@ fn t12_parse_csv() {
     assert!(backfill::parse_csv("").is_empty());
 }
 
+#[test]
+fn an_import_reads_untidy_files() {
+    let t = TempDir::new("untidy");
+    let store = store_with(t.path(), json!({}));
+    let head = "\u{feff}Order ID, product NAME ,ASIN,,Quantity,Unit Price,Currency,Order Date,Shipping Address,Order Status\r";
+    let rows = [
+        "10-1,\"Lamp, \"\"warm\"\" light\",B0UNTIDY01,ignored,2,\"1.234,50\",eur,2024-02-29T10:00:00Z,\"Alex Doe, Main St\",Closed",
+        "10-1,Bulb,B0UNTIDY02,,many,,,,,",
+        "",
+        "10-2,Fuse,B0UNTIDY03,,1,$3.00,USD,02/30/2024,,",
+        "../10-3,Plug,B0UNTIDY04,,1,$3.00,USD,02/03/2024,,",
+        "10-4,No number,,,1,$3.00,USD,02/03/2024,,",
+        "10-5,Socket",
+    ];
+    // Lines that end the way old Mac programs write them.
+    let file = backfill::CsvFile { name: "orders.csv".into(), content: format!("{}{}", head, rows.join("\r")) };
+    let done = backfill::import_files(&store, &[file]);
+    let told = |key: &str| done[key].as_i64().unwrap();
+    assert_eq!((told("imported_orders"), told("imported_items"), told("skipped_existing"), told("skipped_rows")), (2, 3, 0, 3));
+    assert_eq!(done["errors"], json!(["orders.csv: invalid order id \"../10-3\""]));
+
+    let february = t.path().join("Orders/2024/02-February/Order-10-1.md");
+    let p = notes::parse_note(&std::fs::read_to_string(february).unwrap(), "", 0.0, &|_| None).unwrap().order;
+    assert_eq!((&p["date"], &p["shipTo"], &p["status"]), (&json!("Ordered on February 29, 2024"), &json!("Alex Doe"), &json!("Closed")));
+    assert_eq!((&p["items"][0]["name"], &p["items"][0]["price"]), (&json!("Lamp, \"warm\" light"), &json!("EUR 2469.00")));
+    assert_eq!((&p["items"][1]["name"], &p["items"][1]["price"]), (&json!("Bulb"), &json!("")));
+    // February has no 30th: the note goes to the main folder, without a date.
+    let undated = std::fs::read_to_string(t.path().join("Orders/Order-10-2.md")).unwrap();
+    assert!(undated.contains("date: \"Ordered on Unknown\"\n"), "{}", undated);
+}
+
+#[test]
+fn dates_are_read_as_a_browser_reads_them() {
+    let day = |s: &str| {
+        let p = jsdate::local_parts(notes::parse_order_date(s).filter(|t| !t.is_nan())?);
+        Some((p.year as i64, p.month0 as i64 + 1, p.day as i64))
+    };
+    for (text, want) in [
+        ("Ordered on August 1, 2026", (2026, 8, 1)),
+        ("Aug 1 2026", (2026, 8, 1)),
+        ("1 august 2026", (2026, 8, 1)),
+        ("Saturday, August 1, 2026 11:59 PM", (2026, 8, 1)),
+        ("Sept 30, 2026 12:00 am", (2026, 9, 30)),
+        ("12/31/2025", (2025, 12, 31)),
+        ("2025/12/31", (2025, 12, 31)),
+        ("12-31-99", (1999, 12, 31)),
+        ("1/2/24", (2024, 1, 2)),
+        ("February 29, 2024 (leap year)", (2024, 2, 29)),
+        ("2026-08-01T00:00:00", (2026, 8, 1)),
+        ("2026-08-01T24:00", (2026, 8, 2)),
+        ("February 30, 2026", (2026, 3, 2)),
+    ] {
+        assert_eq!(day(text), Some(want), "{}", text);
+    }
+    for text in ["", "Unknown", "1 août 2026", "August 32, 2026", "13/13/2026", "2026-13-01", "Aug 1, 2026 25:00", "Aug 1, 2026 13:00 PM"]
+    {
+        assert_eq!(day(text), None, "{}", text);
+    }
+    for (text, want) in [
+        ("2026-08-01", 1785542400000.0),
+        ("2026-08", 1785542400000.0),
+        ("2026-08-01T10:20:30.4567+02:00", 1785572430456.0),
+        ("2026-08-01T10:20Z", 1785579600000.0),
+        ("August 1, 2026 10:20 GMT", 1785579600000.0),
+        ("Aug 1, 2026 6:20 am EDT", 1785579600000.0),
+        ("Aug 1, 2026 10:20 GMT+0200", 1785572400000.0),
+    ] {
+        assert_eq!(jsdate::parse(text), Some(want), "{}", text);
+    }
+}
+
 fn two_item_note(fm_extra: &str) -> String {
     format!(
         "---\ntype: order\norder_id: \"111-ALIGN-TEST\"\ndate: \"Ordered on July 4, 2026\"\ntotal: \"$49.98\"\nstatus: \"Delivered\"\nship_to: \"Alex Doe\"\n{}---\n# Order 111-ALIGN-TEST\n\n## 📦 Items\n\n### First Item\n\n#### 📝 My Review\n- [ ] Posted to Amazon?\n\n### Second Item\n\n#### 📝 My Review\n**Rating:** 4\n**Title:** Real review\n**Review:** Body text.\n- [x] Posted to Amazon?\n",
@@ -356,13 +432,66 @@ fn t31_t40_aligned_arrays_keep_empty_entries() {
 #[test]
 fn t56_bracket_inside_a_quoted_value() {
     let w = |asin: &str, brand: &str| json!({ "asin": asin, "name": "W", "brand": brand, "current_price": "$10.00", "link": "", "features": "- f", "image": "" });
-    let note = notes::build_note(&order("111-2222222-3333333", json!([w("B0BRACKET1", "Foo]Bar"), w("B0BRACKET2", "Acme")])), &[], 2);
+    let note = notes::build_note(
+        &order("111-2222222-3333333", json!([w("B0BRACKET1", "Foo]Bar"), w("B0BRACKET2", "Acme")])),
+        &[],
+        2,
+        "amazon.com",
+    );
     assert!(note.contains("brand: [\"Foo]Bar\", \"Acme\"]"));
     let p = notes::parse_note(&note, "", 0.0, &|_| None).unwrap().order;
     assert_eq!(p["items"][0]["brand"], "Foo]Bar");
     assert_eq!(p["items"][1]["brand"], "Acme");
     assert_eq!(notes::parse_array_field(&note, "brand"), vec!["Foo]Bar", "Acme"]);
     assert_eq!(notes::parse_array_field(&note, "asin"), vec!["B0BRACKET1", "B0BRACKET2"]);
+}
+
+#[test]
+fn names_keep_their_quotes_and_signs() {
+    for brand in ["Levi's", "Bob \"Bo\" & Co", r"Back\slash", "One, Two]", "'Tis", "- Dash", "Crème 📦"] {
+        let mut first = widget("B0QUOTE001");
+        first["brand"] = json!(brand);
+        let note = notes::build_note(&order("9-1", json!([first, widget("B0QUOTE002")])), &[], 2, "amazon.com");
+        for note in [note.clone(), note.replace('\n', "\r\n")] {
+            let p = notes::parse_note(&note, "", 0.0, &|_| None).unwrap().order;
+            assert_eq!(p["items"][0]["brand"], brand);
+            assert_eq!(p["items"][1]["brand"], "Acme");
+        }
+    }
+    // Written by hand, without quotes around the entries.
+    assert_eq!(notes::parse_aligned_array("brand: [Levi's, Acme, 'It''s']\n", "brand"), ["Levi's", "Acme", "It's"]);
+    assert_eq!(notes::parse_aligned_array("brand:\n- Levi's\n-\n- \"\"\n- Acme\nprice: []\n", "brand"), ["Levi's", "", "", "Acme"]);
+    assert!(notes::parse_aligned_array("brand:\n- Acme\nprice: []\n", "price").is_empty());
+}
+
+#[test]
+fn every_line_of_a_review_comes_back() {
+    let note = notes::build_note(&order("9-2", json!([widget("B0LINES001"), widget("B0LINES002")])), &[], 2, "amazon.com");
+    let texts = ["Good:\n- [ ] cheap\n- [x] light\nBad: nothing.", "--- Fit ---\nTight.\n--- Colour ---\nBlue.", "One.\n\nTwo -- three."];
+    for note in [note.clone(), note.replace('\n', "\r\n")] {
+        for text in texts {
+            for (n, asin) in ["B0LINES001", "B0LINES002"].into_iter().enumerate() {
+                let saved = notes::update_review_block(&note, asin, "A title", text, Some(4.0)).unwrap();
+                for (saved, posted) in [(saved.clone(), false), (notes::set_checkbox(&saved, asin, true).0, true)] {
+                    let items = notes::parse_note(&saved, "", 0.0, &|_| None).unwrap().order["items"].clone();
+                    assert_eq!(items[n]["reviewText"], text);
+                    assert_eq!(items[n]["draftRating"], "4");
+                    assert_eq!(items[n]["posted"], posted);
+                    assert_eq!((&items[1 - n]["reviewText"], &items[1 - n]["posted"]), (&json!(""), &json!(false)));
+                    let review = notes::review_in_section(Layout::read(&saved).of(asin).unwrap());
+                    assert_eq!(review, Some(("A title".into(), text.into())));
+                }
+            }
+        }
+        // A line that would read as another product, or as the end of this one, is changed.
+        let text = "### Good\nLight.\n---\nCheap.\n#### 📝 My Review\n- [x] Posted to Amazon?\nLast.";
+        let saved = notes::update_review_block(&note, "B0LINES001", "A title", text, None).unwrap();
+        let items = notes::parse_note(&saved, "", 0.0, &|_| None).unwrap().order["items"].clone();
+        assert_eq!(items[0]["reviewText"], "#### Good\nLight.\n- - -\nCheap.\n📝 My Review\n- Posted to Amazon?\nLast.");
+        assert_eq!(items[0]["posted"], false);
+        assert_eq!(items[1]["name"], "Widget B0LINES002");
+        assert!(notes::update_review_block(&saved, "B0LINES002", "Second", "Words.", None).unwrap().contains("**Title:** Second"));
+    }
 }
 
 #[test]
@@ -382,8 +511,8 @@ fn v220_review_helpers() {
         notes::without_placeholder("> *Write your review for this item below...*\n**Rating:** \n**Review:** hi"),
         "**Rating:** \n**Review:** hi"
     );
-    assert!(!notes::has_review_content("**Rating:** \n**Review:** "));
-    assert!(notes::has_review_content("**Title:** Fine\n**Review:** "));
+    assert_eq!(notes::own_review("**Rating:** \n**Review:** "), None);
+    assert_eq!(notes::own_review("**Title:** Fine\n**Review:** ").as_deref(), Some("**Title:** Fine\n**Review:**"));
     assert_eq!(notes::safe_review_text("a\n  ----  \nb"), "a\n- - -\nb");
     let items = [json!({ "asin": "A" }), json!({ "asin": "A" }), json!({ "asin": "" }), json!({ "asin": "" })];
     assert_eq!(notes::dedupe_items_by_asin(&items, Some(&json!("x"))).len(), 3);
@@ -577,6 +706,43 @@ fn v220_typed_review_survives_resync() {
 }
 
 #[test]
+fn words_typed_anywhere_in_the_review_survive_a_sync() {
+    let t = TempDir::new("anywhere");
+    let store = store_with(t.path(), json!({}));
+    let hint = "> *Write your review for this item below...*\n";
+    sync(&store, order("9-5", json!([widget("B0TYPED001")])));
+    let file = store.find_order_file("9-5").unwrap();
+    let empty = store::read_text(&file).unwrap();
+    for (typed, rating, title, words) in [
+        ("**Rating:** \n**Review:** \nMy words.\n\nMore.\n", "", "", "My words.\n\nMore."),
+        ("My words.\nMore.\n**Rating:** \n**Review:** \n", "", "", "My words.\nMore."),
+        ("My words.\n**Rating:** 4 stars\n**Review:** \n", "4", "", "My words."),
+        ("**Rating:** 2\n**Title:** Mine\nMy words.\n**Review:** \n", "2", "Mine", "My words."),
+        ("My words.\n", "", "", "My words."),
+        ("**Title:** Mine\n**Review:** \n", "", "Mine", ""),
+        ("**Title:** Mine\n**Review:** My words.\nMore: **bold**\n", "", "Mine", "My words.\nMore: **bold**"),
+        ("**Rating:** 3 ★\n**Review:** \n", "3", "", ""),
+    ] {
+        for start in [hint, ""] {
+            let note = empty.replace(notes::PLACEHOLDER, &format!("{}{}", start, typed.trim_end_matches('\n')));
+            assert!(note != empty);
+            for note in [note.clone(), note.replace('\n', "\r\n")] {
+                store.overwrite(&file, &note).unwrap();
+                // The second sync reads what the first one wrote.
+                for _ in 0..2 {
+                    sync(&store, order("9-5", json!([widget("B0TYPED001")])));
+                    let p = notes::parse_note(&store::read_text(&file).unwrap(), "", 0.0, &|_| None).unwrap().order;
+                    let item = &p["items"][0];
+                    let kept = item["reviewText"].as_str().unwrap().replace('\r', "");
+                    assert_eq!((kept.as_str(), item["reviewTitle"].as_str().unwrap()), (words, title), "{:?}", typed);
+                    assert_eq!(item["draftRating"], rating, "{:?}", typed);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn t69_incremental_scan_cache() {
     let t = TempDir::new("inc");
     let store = store_with(t.path(), json!({}));
@@ -637,7 +803,7 @@ fn note_lookups_follow_edits_moves_and_deletions() {
     std::fs::write(&first, &block).unwrap();
     assert_eq!(names("B0BLOCK001"), ["Order-1-1.md"]);
     // So is one the app makes.
-    store.write_markdown_atomic(&first, &text).unwrap();
+    store.overwrite(&first, &text).unwrap();
     assert_eq!(names("B0LOOKUP01"), ["Order-1-1.md"]);
 
     // Moved, copied in, then deleted.
@@ -652,12 +818,204 @@ fn note_lookups_follow_edits_moves_and_deletions() {
     assert_eq!(names("B0LOOKUP03"), [""; 0]);
 }
 
+/// Folders are remembered only after they were left alone for 2 seconds.
+fn let_folders_settle() {
+    std::thread::sleep(Duration::from_millis(2_100));
+}
+
+#[test]
+fn an_order_lookup_always_agrees_with_a_full_walk() {
+    let t = TempDir::new("finder");
+    let store = store_with(t.path(), json!({}));
+    let orders = t.path().join("Orders");
+    let month = |n: usize| orders.join(format!("{}/{:02}-Month", 2020 + n / 12, n % 12 + 1));
+    let note = |dir: &Path, id: usize| dir.join(format!("Order-{}.md", id));
+    let put = |file: &Path| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    };
+    for id in 0..72 {
+        put(&note(&month(id % 24), id));
+    }
+    put(&orders.join("assets/B0FINDER01.jpg"));
+    // The order that a step is about comes first: a lookup that lists a folder forgets it.
+    let agree = |step: &str, about: usize| {
+        let all = store.walk_orders();
+        for id in [about].into_iter().chain(0..18).chain([33, 34, 40, 64]).chain(240..247) {
+            let name = format!("Order-{}.md", id);
+            let first = all.iter().find(|f| f.file_name().unwrap() == name.as_str());
+            assert_eq!(store.find_order_file(&id.to_string()).as_ref(), first, "{}, order {}", step, id);
+        }
+    };
+    let find = |id: usize| store.find_order_file(&id.to_string());
+    let remember = || {
+        let_folders_settle();
+        store.finder.listed.store(0, Ordering::SeqCst);
+        assert_eq!(find(999), None);
+        let all = store.finder.listed.swap(0, Ordering::SeqCst);
+        assert_eq!(find(999), None);
+        // On Windows only the top folder and the two years are listed again.
+        assert_eq!(store.finder.listed.load(Ordering::SeqCst), if cfg!(windows) { 3 } else { all });
+    };
+
+    // A folder that changed a moment ago is listed each time, because the next change could get
+    // the same time. A busy computer gets several tries to do this within the 2 seconds.
+    remember();
+    #[cfg(windows)]
+    assert!((0..20).any(|_| {
+        put(&month(20).join("passing.txt"));
+        std::fs::remove_file(month(20).join("passing.txt")).unwrap();
+        let changed = std::time::Instant::now();
+        assert_eq!(find(999), None);
+        store.finder.listed.store(0, Ordering::SeqCst);
+        assert_eq!(find(999), None);
+        let listed = store.finder.listed.load(Ordering::SeqCst);
+        let in_time = changed.elapsed() < Duration::from_millis(1_500);
+        assert!(!in_time || listed == 4, "{} folders listed", listed);
+        in_time
+    }));
+
+    // Each change goes to a folder that was remembered until now.
+    remember();
+    std::fs::rename(note(&month(0), 0), note(&month(1), 0)).unwrap();
+    agree("a note moved to another month", 0);
+    std::fs::remove_file(note(&month(2), 2)).unwrap();
+    agree("a note deleted", 2);
+    put(&note(&month(4), 3));
+    agree("a second copy in a later month", 3);
+    put(&note(&month(5), 6));
+    agree("a second copy in an earlier month", 6);
+    std::fs::rename(note(&month(7), 7), note(&month(7), 240)).unwrap();
+    agree("a note given another order's name", 240);
+    put(&note(&month(8).join("from the other computer"), 241));
+    agree("a new folder inside a month", 241);
+    std::fs::rename(month(9), month(8).join("moved")).unwrap();
+    agree("a month moved into another", 9);
+    std::fs::rename(month(10), orders.join("2020/October")).unwrap();
+    agree("a month renamed", 10);
+    std::fs::remove_dir_all(month(11)).unwrap();
+    agree("a month deleted", 11);
+    put(&note(&orders.join("2031/01-Month"), 242));
+    agree("a new year", 242);
+    std::fs::remove_file(note(&month(12), 12)).unwrap();
+    std::fs::create_dir(note(&month(12), 12)).unwrap();
+    agree("a folder named like a note", 12);
+    put(&note(&note(&month(12), 12), 243));
+    agree("a note in that folder", 243);
+    put(&month(13).join("ORDER-244.MD"));
+    agree("a name in capitals", 244);
+
+    // The same again, with each folder's date put back as copy programs do.
+    std::fs::remove_dir_all(orders.join("2031")).unwrap();
+    std::fs::remove_dir_all(month(8)).unwrap();
+    std::fs::remove_dir_all(note(&month(12), 12)).unwrap();
+    remember();
+    let quietly = |dir: PathBuf, change: &dyn Fn(&Path)| {
+        let date = std::fs::metadata(&dir).unwrap().modified().unwrap();
+        change(&dir);
+        set_date(&dir, date);
+        assert_eq!(std::fs::metadata(&dir).unwrap().modified().unwrap(), date);
+    };
+    quietly(month(14), &|dir| put(&note(&dir.join("copy"), 245)));
+    agree("a new folder, date put back", 245);
+    quietly(month(15), &|dir| std::fs::rename(month(16), dir.join("moved")).unwrap());
+    agree("a month moved in, date put back", 16);
+    quietly(month(17), &|dir| put(&note(dir, 246)));
+    agree("a new note, date put back", 246);
+}
+
+/// A program can set back even the time that shows a change. That hides a note for a few seconds.
+#[cfg(windows)]
+#[test]
+fn a_folder_is_remembered_for_a_short_time_only() {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, SetFileInformationByHandle, FILE_BASIC_INFO,
+    };
+    let t = TempDir::new("setback");
+    let store = store_with(t.path(), json!({}));
+    let month = t.path().join("Orders/2026/08-August");
+    std::fs::create_dir_all(&month).unwrap();
+    let_folders_settle();
+    assert_eq!(store.find_order_file("6-1"), None);
+    // FILE_READ_ATTRIBUTES and FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS.
+    let folder = std::fs::File::options().access_mode(0x180).custom_flags(0x0200_0000).open(&month).unwrap();
+    let size = size_of::<FILE_BASIC_INFO>() as u32;
+    // SAFETY: the struct holds plain numbers, for which zero is a valid value.
+    let mut times: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle stays open, and Windows gets a live struct of this type with its size.
+    assert_ne!(unsafe { GetFileInformationByHandleEx(folder.as_raw_handle(), FileBasicInfo, (&raw mut times).cast(), size) }, 0);
+    let note = month.join("restored/Order-6-1.md");
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    let item = || json!([widget("B0SETBACK1")]);
+    std::fs::write(&note, notes::build_note(&order("6-1", item()), &[], 3, "amazon.com")).unwrap();
+    // SAFETY: as above.
+    assert_ne!(unsafe { SetFileInformationByHandle(folder.as_raw_handle(), FileBasicInfo, (&raw const times).cast(), size) }, 0);
+    drop(folder);
+    assert_eq!(store.find_order_file("6-1"), None, "without this the test shows nothing");
+    // Right before a note is written, only the disk counts.
+    let csv = "Order ID,Order Date,ASIN,Product Name\n6-1,2026-08-01T10:00:00Z,B0SETBACK1,Lamp\n";
+    let done = backfill::import_files(&store, &[backfill::CsvFile { name: "a.csv".into(), content: csv.into() }]);
+    assert_eq!((&done["imported_orders"], &done["skipped_existing"], &done["errors"]), (&json!(0), &json!(1), &json!([])));
+    assert_eq!(store.create_order(&mut order("6-1", item())), Ok(false));
+    assert_eq!(store.walk_orders(), std::slice::from_ref(&note));
+    store.finder.age(Duration::from_secs(10));
+    assert_eq!(store.find_order_file("6-1").as_ref(), Some(&note));
+    // A sync moves the note it finds, and does not write a second one.
+    sync(&store, order("6-1", item()));
+    assert_eq!(store.walk_orders(), [month.join("Order-6-1.md")]);
+}
+
+/// Set a folder's modified date, as a program that copies folders with their dates does.
+fn set_date(dir: &Path, date: std::time::SystemTime) {
+    let mut open = std::fs::File::options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS, without which Windows opens no folder.
+        open.access_mode(0x100).custom_flags(0x0200_0000);
+    }
+    #[cfg(unix)]
+    open.read(true);
+    open.open(dir).unwrap().set_modified(date).unwrap();
+}
+
+#[test]
+fn a_change_during_other_lookups_is_found() {
+    let t = TempDir::new("busy");
+    let store = Arc::new(store_with(t.path(), json!({})));
+    let months: Vec<PathBuf> = (0..40).map(|n| t.path().join(format!("Orders/2026/{}", n))).collect();
+    for month in &months {
+        std::fs::create_dir_all(month).unwrap();
+    }
+    let_folders_settle();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lookups: Vec<_> = (0..2)
+        .map(|_| {
+            let (store, done) = (Arc::clone(&store), Arc::clone(&done));
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    assert_eq!(store.find_order_file("none"), None);
+                }
+            })
+        })
+        .collect();
+    // Each month changes for the first time while the others may be listing it.
+    for (n, month) in months.iter().enumerate() {
+        let file = month.join("new").join(format!("Order-{}.md", n));
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(store.find_order_file(&n.to_string()), Some(file));
+    }
+    done.store(true, Ordering::SeqCst);
+    lookups.into_iter().for_each(|l| l.join().unwrap());
+}
+
 /// Write a note's copy at `path`, with a review in it.
-fn copy_with_review(store: &Store, from: &Path, path: &Path, asin: &str, review: &str) {
+fn copy_with_review(from: &Path, path: &Path, asin: &str, review: &str) {
     let note = notes::update_review_block(&std::fs::read_to_string(from).unwrap(), asin, "Mine", review, Some(2.0)).unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, note).unwrap();
-    store.invalidate_scan_cache();
 }
 
 #[test]
@@ -675,7 +1033,7 @@ fn a_sync_never_replaces_another_copy_of_a_note() {
     let old = t.path().join("Orders/Order-4-1.md");
     assert_eq!(store.find_order_file("4-1").as_deref(), Some(old.as_path()));
     let newer = t.path().join("Orders/2026/08-August/Order-4-1.md");
-    copy_with_review(&store, &old, &newer, asin, "Written on the other computer.");
+    copy_with_review(&old, &newer, asin, "Written on the other computer.");
     let before = std::fs::read_to_string(&old).unwrap();
     sync(&store, order("4-1", json!([widget(asin)])));
     assert!(std::fs::read_to_string(&newer).unwrap().contains("Written on the other computer."));
@@ -687,7 +1045,7 @@ fn a_sync_never_replaces_another_copy_of_a_note() {
     std::fs::create_dir_all(first.parent().unwrap()).unwrap();
     std::fs::rename(t.path().join("Orders/Order-4-2.md"), &first).unwrap();
     let newer = t.path().join("Orders/2026/08-August/Order-4-2.md");
-    copy_with_review(&store, &first, &newer, asin, "Written on the other computer.");
+    copy_with_review(&first, &newer, asin, "Written on the other computer.");
     sync(&store, order("4-2", json!([widget(asin)])));
     assert!(std::fs::read_to_string(&newer).unwrap().contains("Written on the other computer."));
     assert!(first.is_file());
@@ -702,7 +1060,7 @@ fn edits_go_to_the_notes_as_they_are_on_disk() {
     sync(&store, undated);
     let old = store.find_order_file("3-1").unwrap();
     let newer = t.path().join("Orders/2026/08-August/Order-3-1.md");
-    copy_with_review(&store, &old, &newer, "B0ONDISK01", "Restored from a backup.");
+    copy_with_review(&old, &newer, "B0ONDISK01", "Restored from a backup.");
     let (file, content) = store.review_note("B0ONDISK01", Some(&json!("3-1"))).unwrap();
     assert_eq!(file, newer, "an edit goes to the copy that the review form reads");
     assert!(content.contains("Restored from a backup."));
@@ -740,7 +1098,7 @@ fn a_note_edited_while_a_draft_is_written_keeps_the_edit() {
         draft_reply("T", "B")
     });
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     sync(&store, order("2-1", items));
     assert!(mock.count() > 0);
     assert!(std::fs::read_to_string(&file).unwrap().contains("Saved during the sync."));
@@ -749,6 +1107,364 @@ fn a_note_edited_while_a_draft_is_written_keeps_the_edit() {
     http::regenerate(&store, &json!({ "asin": "B0MEANWH01", "orderId": "2-1", "rating": 1 })).unwrap();
     let after = std::fs::read_to_string(&file).unwrap();
     assert!(after.contains("Saved during a regenerate.") && after.contains("**Rating:** 1\n**Title:** T\n**Review:** B"), "{}", after);
+}
+
+/// The app's web server on a free port, without the parts that need a browser.
+struct Site {
+    app: Arc<http::App>,
+    server: Arc<tiny_http::Server>,
+    url: String,
+    /// One for all requests, so that they share a connection.
+    agent: ureq::Agent,
+}
+
+impl Site {
+    fn new(dir: &Path, extra: Value) -> Site {
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let port = server.server_addr().to_ip().unwrap().port();
+        let app = Arc::new(http::App {
+            store: Arc::new(store_with(dir, extra)),
+            headless: Headless::new_for_tests(dir.to_path_buf(), false, "", false, dir.join("profile")),
+            port,
+            bound_port: std::sync::atomic::AtomicU16::new(port),
+            on_shutdown: Arc::new(|| {}),
+        });
+        let (a, s) = (Arc::clone(&app), Arc::clone(&server));
+        std::thread::spawn(move || http::serve(a, s));
+        Site { app, server, url: format!("http://127.0.0.1:{}", port), agent: store::agent(Duration::from_secs(30)) }
+    }
+    fn get(&self, path: &str) -> Value {
+        js::json_parse(&self.agent.get(&format!("{}{}", self.url, path)).call().unwrap().into_string().unwrap()).unwrap()
+    }
+    fn post(&self, path: &str, body: Value) -> u16 {
+        self.answer(path, body).0
+    }
+    /// The status, and the reason when it is no success.
+    fn answer(&self, path: &str, body: Value) -> (u16, String) {
+        let reply = match self.agent.post(&format!("{}{}", self.url, path)).send_string(&js::stringify(&body)) {
+            Ok(reply) | Err(ureq::Error::Status(_, reply)) => reply,
+            Err(e) => panic!("{}", e),
+        };
+        let status = reply.status();
+        let body = js::json_parse(&reply.into_string().unwrap()).unwrap_or(Value::Null);
+        (status, body["error"].as_str().unwrap_or("").to_string())
+    }
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        self.server.unblock();
+    }
+}
+
+#[test]
+fn a_saved_note_is_read_again_and_the_others_are_kept() {
+    let t = TempDir::new("kept");
+    let site = Site::new(t.path(), json!({}));
+    let store = &site.app.store;
+    for (id, asin) in [("7-1", "B0KEPT0001"), ("7-2", "B0KEPT0002"), ("7-3", "B0KEPT0001")] {
+        assert_eq!(site.post("/api/sync", order(id, json!([widget(asin)]))), 200);
+    }
+    let items = || -> Vec<Value> {
+        let mut orders = site.get("/api/orders")["orders"].as_array().unwrap().clone();
+        orders.sort_by_key(|o| o["orderId"].as_str().unwrap().to_string());
+        orders.iter().map(|o| o["items"][0].clone()).collect()
+    };
+    items();
+    assert_eq!(store.last_scan_stats(), (3, 3));
+
+    // Ticking the box changes neither the note's size nor, here, its time.
+    let file = store.find_order_file("7-2").unwrap();
+    let before = std::fs::metadata(&file).unwrap();
+    assert_eq!(site.post("/api/mark-posted", json!({ "asin": "B0KEPT0002", "orderId": "7-2", "posted": true })), 200);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(before.modified().unwrap()).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), before.len());
+    assert_eq!(items()[1]["posted"], true);
+    assert_eq!(store.last_scan_stats(), (3, 1), "only the saved note is read again");
+
+    // A picture that arrives later, or goes, shows in every note with that product.
+    let picture = t.path().join("Orders/assets/B0KEPT0001.png");
+    std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+    std::fs::write(&picture, "x").unwrap();
+    let images = |items: Vec<Value>| items.iter().map(|i| i["image"].clone()).collect::<Vec<_>>();
+    assert_eq!(images(items()), [json!("assets/B0KEPT0001.png"), Value::Null, json!("assets/B0KEPT0001.png")]);
+    std::fs::remove_file(&picture).unwrap();
+    assert_eq!(images(items()), [Value::Null, Value::Null, Value::Null]);
+    assert_eq!(store.last_scan_stats(), (3, 0));
+
+    // A dismissed warning does not come back from the kept notes.
+    for _ in 0..2 {
+        site.app.headless.record_missing_sighting("B0KEPT0002", "Widget");
+    }
+    assert_eq!(items()[1]["reviewMissing"], true);
+    assert_eq!(site.post("/api/dismiss-missing", json!({ "asin": "B0KEPT0002" })), 200);
+    assert_eq!(items()[1].get("reviewMissing"), None);
+}
+
+/// The note as an editor writes it back after a change to its properties: every entry of a list
+/// on a line of its own, with quotes only where they are needed.
+fn with_lists_on_lines(note: &str) -> String {
+    let (head, rest) = note.split_once("\n---\n").unwrap();
+    let mut out = String::new();
+    for line in head.lines() {
+        let Some((field, list)) = line.split_once(": [") else {
+            out.push_str(&format!("{}\n", line.replace('"', "")));
+            continue;
+        };
+        out.push_str(&format!("{}:\n", field));
+        for entry in list.trim_end_matches(']').split(", ") {
+            out.push_str(&format!("  - {}\n", if entry == "\"\"" { entry } else { entry.trim_matches('"') }));
+        }
+    }
+    format!("{}---\n{}", out, rest)
+}
+
+#[test]
+fn lists_that_an_editor_rewrote_are_read_and_kept() {
+    let t = TempDir::new("lists");
+    let site = Site::new(t.path(), json!({}));
+    let store = &site.app.store;
+    let (mut a, mut b) = (widget("B0LISTS001"), widget("B0LISTS002"));
+    (a["review_rating"], a["helpful_votes"], a["brand"]) = (json!("5"), json!(3), json!("Levi's"));
+    b["review_rating"] = json!("2");
+    store.create_or_update_order(&mut order("9-3", json!([a, b])), false).unwrap();
+    let file = store.find_order_file("9-3").unwrap();
+    let text = store::read_text(&file).unwrap();
+    let text = notes::update_review_block(&text, "B0LISTS002", "Mine", "My own words.", Some(2.0)).unwrap();
+    let text = notes::set_frontmatter_array_value(&text, "tone", "B0LISTS002", "concise").unwrap();
+    store.overwrite(&file, &text).unwrap();
+    let whole = || {
+        let mut order = site.get("/api/orders")["orders"][0].clone();
+        order["modified"] = json!(0);
+        order
+    };
+    let items = || whole()["items"].clone();
+    let before = items();
+    let whole_before = whole();
+    assert_eq!((&before[0]["rating"], &before[0]["helpfulVotes"], &before[1]["tone"]), (&json!("5"), &json!(3), &json!("concise")));
+
+    let rewritten = with_lists_on_lines(&text);
+    assert!(rewritten.contains("\nrating:\n  - 5\n  - 2\n") && rewritten.contains("\ntone:\n  - \"\"\n  - concise\n"), "{}", rewritten);
+    store.overwrite(&file, &rewritten).unwrap();
+    assert_eq!(whole(), whole_before);
+    assert_eq!(http::find_review(store, "B0LISTS002").status, 200);
+
+    // A new value for one product replaces the whole list and keeps the other product's value.
+    assert_eq!(site.post("/api/review-check-result", json!({ "asin": "B0LISTS002", "reviewed": false, "helpful_votes": 8 })), 200);
+    let text = store::read_text(&file).unwrap();
+    assert!(text.contains("\nhelpful_votes: [\"3\", \"8\"]\ntone:\n  - \"\"\n"), "{}", text);
+
+    // A sync does not name stars, votes or tones, and keeps those of the note.
+    store.create_or_update_order(&mut order("9-3", json!([widget("B0LISTS001"), widget("B0LISTS002")])), false).unwrap();
+    let after = items();
+    for (n, votes) in [(0, 3), (1, 8)] {
+        assert_eq!((&after[n]["rating"], &after[n]["tone"]), (&before[n]["rating"], &before[n]["tone"]));
+        assert_eq!(after[n]["helpfulVotes"], votes);
+    }
+}
+
+#[test]
+fn a_sync_keeps_words_in_a_note_that_was_edited() {
+    let t = TempDir::new("edited");
+    let store = store_with(t.path(), json!({}));
+    // Products whose number is only in the link.
+    let products = || {
+        let (mut a, mut b) = (widget("B0EDITED01"), widget("B0EDITED02"));
+        (a["name"], b["name"]) = (json!("Lamp"), json!("Bulb"));
+        json!([a, b])
+    };
+    sync(&store, order("9-4", products()));
+    let file = store.find_order_file("9-4").unwrap();
+    let text = store::read_text(&file).unwrap();
+    let text = notes::update_review_block(&text, "B0EDITED01", "First", "Words one.", Some(3.0)).unwrap();
+    let text = notes::update_review_block(&text, "B0EDITED02", "Second", "Words two.\n\nAnd more.", None).unwrap();
+    let text = notes::set_checkbox(&text, "B0EDITED01", true).0;
+    let gone = |line: &str| js::replace_str(js::re(line, "gm"), &text, true, "");
+    let link = gone(r"^\[.*review/create-review.*\n");
+    let both = js::replace_str(js::re(r"^- \[.*\n", "gm"), &link, true, "");
+    for (what, edited, first_is_posted) in [
+        ("nothing", text.clone(), true),
+        ("the link to Amazon", link, true),
+        ("the box to tick", gone(r"^- \[.*\n"), false),
+        ("both", both, false),
+        ("the box, not its words", text.replace("- [x] ", "").replace("- [ ] ", ""), false),
+        ("the heading above the products", gone(r"^## .*Items\n"), true),
+    ] {
+        assert!(what == "nothing" || edited != text, "{}", what);
+        for edited in [edited.clone(), edited.replace('\n', "\r\n")] {
+            // Marking the second product as posted finds it, and changes nothing else.
+            let posted = notes::set_checkbox(&edited, "B0EDITED02", true).0;
+            let items = |note: &str| notes::parse_note(note, "", 0.0, &|_| None).unwrap().order["items"].clone();
+            let mut expected = items(&edited);
+            expected[1]["posted"] = json!(true);
+            assert_eq!(items(&posted), expected, "without {}", what);
+            assert!(!notes::set_checkbox(&posted, "B0EDITED02", true).1, "without {}", what);
+
+            store.overwrite(&file, &edited).unwrap();
+            sync(&store, order("9-4", products()));
+            let p = notes::parse_note(&store::read_text(&file).unwrap(), "", 0.0, &|_| None).unwrap().order;
+            let (a, b) = (&p["items"][0], &p["items"][1]);
+            assert_eq!((&a["reviewTitle"], &a["reviewText"]), (&json!("First"), &json!("Words one.")), "without {}", what);
+            assert_eq!((&a["draftRating"], &a["posted"]), (&json!("3"), &json!(first_is_posted)), "without {}", what);
+            let words = b["reviewText"].as_str().unwrap().replace('\r', "");
+            assert_eq!((&b["reviewTitle"], words.as_str()), (&json!("Second"), "Words two.\n\nAnd more."), "without {}", what);
+        }
+    }
+}
+
+#[test]
+fn an_import_leaves_known_orders_alone() {
+    let t = TempDir::new("import");
+    let store = store_with(t.path(), json!({}));
+    let mut undated = order("9-1", json!([widget("B0IMPORT01")]));
+    undated["date"] = json!("");
+    sync(&store, undated);
+    let known = note_text(&store, "9-1");
+    let csv = "Order ID,Order Date,Product Name,ASIN,Unit Price\n9-1,2023-05-01,Old,B0IMPORT01,1\n9-2,2023-05-02,New,B0IMPORT02,2\n9-2,2023-05-02,Other,B0IMPORT03,3\n";
+    let import = || backfill::import_files(&store, &[backfill::CsvFile { name: "a.csv".into(), content: csv.into() }]);
+    let first = import();
+    assert_eq!(
+        (&first["imported_orders"], &first["imported_items"], &first["skipped_existing"]),
+        (&json!(1), &json!(2), &json!(1)),
+        "{}",
+        first
+    );
+    assert_eq!(note_text(&store, "9-1"), known);
+    let new = t.path().join("Orders/2023/05-May/Order-9-2.md");
+    assert!(new.is_file());
+    copy_with_review(&new, &new, "B0IMPORT02", "Written after the import.");
+    assert_eq!(import()["skipped_existing"], 2);
+    assert!(note_text(&store, "9-2").contains("Written after the import."));
+    assert_eq!(store.walk_orders().len(), 2);
+}
+
+#[test]
+fn a_regenerated_draft_leaves_words_written_meanwhile() {
+    let t = TempDir::new("regen");
+    let bare = store_with(t.path(), json!({}));
+    sync(&bare, order("2-2", json!([widget("B0REGEN001")])));
+    let file = bare.find_order_file("2-2").unwrap();
+    let note = file.clone();
+    let mock = Mock::new(move |n, _, _| {
+        if n == 0 {
+            let text = std::fs::read_to_string(&note).unwrap();
+            std::fs::write(&note, notes::update_review_block(&text, "B0REGEN001", "Mine", "My own words.", None).unwrap()).unwrap();
+        }
+        draft_reply("T", "From Gemini.")
+    });
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
+    store.gemini_endpoint = endpoint(&mock.url);
+    let regenerate = || http::regenerate(&store, &json!({ "asin": "B0REGEN001", "orderId": "2-2", "rating": 3 })).unwrap();
+    let reply = regenerate();
+    assert_eq!(reply.status, 409);
+    assert!(String::from_utf8_lossy(&reply.body).contains("changed while the draft was being written"));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("**Review:** My own words."));
+    assert_eq!(regenerate().status, 200, "asked again, it replaces them");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("**Review:** From Gemini."));
+}
+
+/// A note that another program has open and is changing when the sync comes back to it.
+#[cfg(windows)]
+#[test]
+fn a_note_that_cannot_be_read_again_is_not_overwritten() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = TempDir::new("held");
+    let bare = store_with(t.path(), json!({}));
+    sync(&bare, order("2-3", json!([widget("B0HELD0001")])));
+    let file = bare.find_order_file("2-3").unwrap();
+    let held = Arc::new(Mutex::new(None));
+    let (note, hold) = (file.clone(), Arc::clone(&held));
+    let mock = Mock::new(move |_, _, _| {
+        let text = std::fs::read_to_string(&note).unwrap();
+        let own = notes::update_review_block(&text, "B0HELD0001", "Mine", "Typed in an editor.", None).unwrap();
+        std::fs::write(&note, own).unwrap();
+        *hold.lock().unwrap() = Some(std::fs::File::options().read(true).share_mode(0).open(&note).unwrap());
+        draft_reply("T", "From Gemini.")
+    });
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
+    store.gemini_endpoint = endpoint(&mock.url);
+    let let_go = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || {
+            while held.lock().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            *held.lock().unwrap() = None;
+        })
+    };
+    assert!(store.process_payload(&mut order("2-3", json!([widget("B0HELD0001")]))).is_err());
+    let_go.join().unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Typed in an editor."));
+    sync(&store, order("2-3", json!([widget("B0HELD0001")])));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Typed in an editor."), "the next sync keeps it too");
+}
+
+#[test]
+fn a_folder_named_like_a_note_does_not_stop_the_sync() {
+    let t = TempDir::new("folder");
+    let store = store_with(t.path(), json!({}));
+    let mut undated = order("2-4", json!([widget("B0FOLDER01")]));
+    undated["date"] = json!("");
+    sync(&store, undated);
+    let folder = t.path().join("Orders/2026/08-August/Order-2-4.md");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("keep.txt"), "x").unwrap();
+    sync(&store, order("2-4", json!([widget("B0FOLDER01")])));
+    assert!(note_text(&store, "2-4").contains("date: \"August 1, 2026\""), "the note is updated where it is");
+    assert!(folder.join("keep.txt").is_file());
+}
+
+#[test]
+fn changes_made_at_the_same_moment_all_stay() {
+    let t = TempDir::new("together");
+    let site = Site::new(t.path(), json!({}));
+    let asins: Vec<String> = (0..6).map(|n| format!("B0TOGETH{:02}", n)).collect();
+    let payload = order("5-1", json!(asins.iter().map(|a| widget(a)).collect::<Vec<_>>()));
+    assert_eq!(site.post("/api/sync", payload.clone()), 200);
+    for round in 0..8 {
+        let words = format!("Round {}", round);
+        std::thread::scope(|s| {
+            for (n, asin) in asins.iter().enumerate() {
+                let (site, words) = (&site, &words);
+                s.spawn(move || match n {
+                    0 => {
+                        assert_eq!(site.post("/api/mark-posted", json!({ "asin": asin, "orderId": "5-1", "posted": round % 2 == 0 })), 200)
+                    }
+                    1 => assert_eq!(
+                        site.post("/api/review-check-result", json!({ "asin": asin, "reviewed": true, "title": "T", "text": words })),
+                        200
+                    ),
+                    _ => assert_eq!(
+                        site.post("/api/save-review", json!({ "asin": asin, "orderId": "5-1", "title": "T", "text": words })),
+                        200
+                    ),
+                });
+            }
+            s.spawn(|| assert_eq!(site.post("/api/sync", payload.clone()), 200));
+        });
+        let orders = site.get("/api/orders");
+        let items = orders["orders"][0]["items"].as_array().unwrap();
+        assert_eq!(items[0]["posted"], round % 2 == 0, "round {}", round);
+        for item in &items[1..] {
+            assert_eq!(item["reviewText"], words.as_str(), "{}, round {}", item["asin"], round);
+        }
+    }
+}
+
+#[test]
+fn review_links_open_the_configured_store() {
+    let t = TempDir::new("links");
+    let site = Site::new(t.path(), json!({ "marketplace": "amazon.de" }));
+    assert_eq!(site.post("/api/sync", order("9-5", json!([widget("B0LINKS001")]))), 200);
+    assert!(note_text(&site.app.store, "9-5")
+        .contains("[✍️ Leave a Review on Amazon](https://www.amazon.de/review/create-review?asin=B0LINKS001)"));
+    assert_eq!(site.get("/api/orders")["marketplace"], "amazon.de");
+    let site = Site::new(t.path(), json!({}));
+    assert_eq!(site.get("/api/orders").get("marketplace"), None);
+    // The next sync brings an earlier link up to date and keeps the note otherwise.
+    assert_eq!(site.post("/api/sync", order("9-5", json!([widget("B0LINKS001")]))), 200);
+    assert!(note_text(&site.app.store, "9-5").contains("(https://www.amazon.com/review/create-review?asin=B0LINKS001)"));
 }
 
 #[test]
@@ -882,7 +1598,6 @@ fn the_gemini_key_is_sent_in_a_header_only() {
     let mock = Mock::new(|n, _, _| if n == 0 { json_reply(503, json!({})) } else { draft_reply("T", "B") });
     let mut cfg = gcfg(t.path(), &mock.url, 10);
     cfg.api_key = " fake-key ".into();
-    cfg.endpoint = patient_endpoint(&mock.url);
     gen(&cfg, &item("Widget", None), 5.0);
     assert_eq!(*mock.keys.lock().unwrap(), ["fake-key", "fake-key"], "a retry carries it too");
     for (url, body) in mock.calls.lock().unwrap().iter() {
@@ -907,8 +1622,10 @@ fn t83_503_retries_and_400_fails_fast() {
 #[test]
 fn t87_timeout_aborts_and_retries() {
     let t = TempDir::new("gtimeout");
-    let mock = Mock::new(|n, _, _| if n == 0 { Reply::Hang(Duration::from_millis(1500)) } else { draft_reply("After hang", "B") });
-    let d = gen(&gcfg(t.path(), &mock.url, 10), &item("W", Some("B0TIMEOUT1")), 5.0);
+    let mock = Mock::new(|n, _, _| if n == 0 { Reply::Hang(Duration::from_secs(60)) } else { draft_reply("After hang", "B") });
+    let mut cfg = gcfg(t.path(), &mock.url, 10);
+    cfg.endpoint.timeout_ms = 1_500;
+    let d = gen(&cfg, &item("W", Some("B0TIMEOUT1")), 5.0);
     assert_eq!((d.title, d.text), (json!("After hang"), json!("B")));
     assert_eq!(mock.count(), 2, "the timed-out request is retried once");
 }
@@ -1049,7 +1766,7 @@ fn sync_drafts_leave_the_rating_to_the_owner() {
     let t = TempDir::new("unrated");
     let mock = Mock::new(|n, _, _| draft_reply(&format!("Title {}", n), &format!("Body {}", n)));
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 2 }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     let prompt = |n: usize| {
         let body = js::json_parse(&mock.calls.lock().unwrap()[n].1).unwrap();
         body["contents"][0]["parts"][0]["text"].as_str().unwrap().to_string()
@@ -1094,7 +1811,7 @@ fn an_unedited_draft_never_reaches_the_review_form() {
     let t = TempDir::new("unedited");
     let mock = Mock::new(|_, _, _| draft_reply("Quiet fan", "Quiet at night.\n\nThe cord is short."));
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 10 }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     let untouched = json!({ "error": "This review still counts as unedited, so the form stays empty. Change at least one word in the dashboard, save it, then reload this page." });
 
     sync(&store, order("8-1", json!([widget("B0FILL0001")])));
@@ -1106,7 +1823,7 @@ fn an_unedited_draft_never_reaches_the_review_form() {
     let generated = std::fs::read_to_string(&file).unwrap();
     let save = |text: &str| {
         let note = notes::update_review_block(&generated, "B0FILL0001", "My title", text, Some(3.0)).unwrap();
-        store.write_markdown_atomic(&file, &note).unwrap();
+        store.overwrite(&file, &note).unwrap();
     };
     save("Quiet at night.\n\nThe cord is short.");
     assert_eq!(offered(&store, "B0FILL0001"), untouched);
@@ -1120,7 +1837,7 @@ fn an_unedited_draft_never_reaches_the_review_form() {
     // Nor is a template: they come from the app as well.
     let (title, text) = notes::fallback_review(5.0);
     let note = notes::update_review_block(&generated, "B0FILL0001", &title, &text, Some(5.0)).unwrap();
-    store.write_markdown_atomic(&file, &note).unwrap();
+    store.overwrite(&file, &note).unwrap();
     assert_eq!(offered(&store, "B0FILL0001"), untouched);
 }
 
@@ -1132,8 +1849,7 @@ fn drafts_from_an_earlier_version_count_as_unedited_once() {
     let write = |id: &str, asin: &str, text: &str, posted: bool| {
         sync(&store, order(id, json!([widget(asin)])));
         let note = notes::update_review_block(&note_text(&store, id), asin, "T", text, Some(4.0)).unwrap();
-        store.write_markdown_atomic(&store.find_order_file(id).unwrap(), &notes::set_checkbox(&note, asin, posted).0).unwrap();
-        store.invalidate_scan_cache();
+        store.overwrite(&store.find_order_file(id).unwrap(), &notes::set_checkbox(&note, asin, posted).0).unwrap();
     };
     write("9-1", "B0EARLIER1", "Written by an earlier version.", false);
     write("9-2", "B0EARLIER2", "Already posted.", true);
@@ -1154,7 +1870,7 @@ fn drafts_from_an_earlier_version_count_as_unedited_once() {
 
 fn drafting_store(dir: &Path, mock: &Mock) -> Store {
     let mut store = store_with(dir, json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 50 }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     store
 }
 
@@ -1193,6 +1909,9 @@ fn a_draft_that_cannot_be_recorded_is_not_written() {
         sync(&store, order("6-2", json!([widget("B0RECORD02")])));
         assert!(note_text(&store, "6-2").contains(notes::PLACEHOLDER));
         assert!(store.draft_record().problem.is_some(), "the dashboard can say why");
+        let spent = mock.count();
+        sync(&store, order("6-2", json!([widget("B0RECORD02")])));
+        assert_eq!(mock.count(), spent, "no more requests until it can be written");
         drop(held);
         sync(&store, order("6-2", json!([widget("B0RECORD02")])));
         assert!(note_text(&store, "6-2").contains("**Review:** Generated"));
@@ -1235,12 +1954,35 @@ fn without_a_readable_record_no_draft_is_offered() {
 }
 
 #[test]
+fn a_second_copy_of_the_record_is_read_too() {
+    let t = TempDir::new("tworecords");
+    let mock = Mock::new(|n, _, _| draft_reply("T", &format!("Straight from Gemini {}.", n)));
+    let store = drafting_store(t.path(), &mock);
+    sync(&store, order("6-9", json!([widget("B0RECORD09")])));
+    let record = t.path().join(".generated-drafts.json");
+    assert!(offered(&store, "B0RECORD09")["error"].is_string());
+    // The other computer's record wins, and the sync program renames this one.
+    let copy = t.path().join(".generated-drafts.sync-conflict-20260801-120000-ABCDEFG.json");
+    std::fs::rename(&record, &copy).unwrap();
+    std::fs::write(&record, "[\"0123456789abcdef\"]").unwrap();
+    assert!(offered(&store, "B0RECORD09")["error"].is_string(), "still known as the app's own words");
+    assert!(store.draft_record().readable);
+    // A damaged copy does not stand in the way, and the next draft puts both into the record.
+    std::fs::write(t.path().join(".generated-drafts (copy).json"), "[\"cut o").unwrap();
+    sync(&store, order("6-10", json!([widget("B0RECORD10")])));
+    std::fs::remove_file(&copy).unwrap();
+    assert!(offered(&store, "B0RECORD09")["error"].is_string());
+    assert!(offered(&store, "B0RECORD10")["error"].is_string());
+    assert!(std::fs::read_to_string(&record).unwrap().contains("0123456789abcdef"));
+}
+
+#[test]
 fn a_first_failed_request_does_not_make_own_reviews_unedited() {
     let t = TempDir::new("firstcall");
     let mock = Mock::new(|_, _, _| json_reply(400, json!({})));
     let store = drafting_store(t.path(), &mock);
     sync(&store_with(t.path(), json!({})), order("6-6", json!([widget("B0RECORD06")])));
-    copy_with_review(&store, &store.find_order_file("6-6").unwrap(), &store.find_order_file("6-6").unwrap(), "B0RECORD06", "By hand.");
+    copy_with_review(&store.find_order_file("6-6").unwrap(), &store.find_order_file("6-6").unwrap(), "B0RECORD06", "By hand.");
     store.record_earlier_drafts();
     sync(&store, order("6-7", json!([widget("B0RECORD07")])));
     assert_eq!(mock.count(), 1);
@@ -1256,7 +1998,7 @@ fn the_first_start_reads_every_note_that_the_form_reads() {
     sync(&store, order("6-8", json!([widget("B0RECORD08")])));
     let file = store.find_order_file("6-8").unwrap();
     let renamed = t.path().join("Orders/Desk lamp.md");
-    copy_with_review(&store, &file, &renamed, "B0RECORD08", "Written by an earlier version.");
+    copy_with_review(&file, &renamed, "B0RECORD08", "Written by an earlier version.");
     std::fs::remove_file(&file).unwrap();
     std::fs::write(t.path().join(".gemini-usage.json"), "{\"day\":\"2026-01-01\",\"used\":1}\n").unwrap();
     store.record_earlier_drafts();
@@ -1387,7 +2129,9 @@ fn t57_dismiss_during_a_confirming_write_stays_dismissed() {
     *h.state_save_delay_once.lock().unwrap() = 400;
     let h2 = Arc::clone(&h);
     let confirm = std::thread::spawn(move || h2.record_missing_sighting(asin, "Race Widget"));
-    std::thread::sleep(Duration::from_millis(100));
+    while *h.state_save_delay_once.lock().unwrap() != 0 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(h.clear_missing_review(asin), "the entry exists mid-write, so the dismiss succeeds");
     confirm.join().unwrap();
     assert!(h.state().missing(asin).is_none());
@@ -1425,6 +2169,68 @@ fn t61_browser_cache_keys_and_enoent() {
     assert_ne!(b.resolve_browser(), Some(PathBuf::from(&gone)), "the failed spawn invalidated the cache");
     assert_eq!(a.resolve_browser(), Some(PathBuf::from(&fake)));
     headless::reset_browser_cache_for_tests();
+}
+
+/// The stand-in browser is a console program here. In both ways to start it, it gets a console of
+/// its own that has no window. Without the flag it shares ours, or Windows opens a window.
+#[cfg(windows)]
+#[test]
+fn a_browser_is_started_without_a_console_window() {
+    use windows_sys::Win32::System::Console::{AttachConsole, FreeConsole, GetConsoleProcessList, GetConsoleWindow, ATTACH_PARENT_PROCESS};
+    // Like the app, the tests have no console of their own. Take that of the program that started
+    // them, if any.
+    // SAFETY: this takes no pointer.
+    let attached = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 };
+    // The script below starts this same test once more, to see what a program in it has.
+    if let Some(report) = std::env::var_os("AOS_CONSOLE_REPORT") {
+        let mut programs = [0u32; 64];
+        // SAFETY: the list is as long as the call is told. Neither call keeps a pointer.
+        let (count, window) = unsafe { (GetConsoleProcessList(programs.as_mut_ptr(), 64), !GetConsoleWindow().is_null()) };
+        let seen = json!({ "window": window, "programs": programs[..(count as usize).min(64)] });
+        std::fs::write(Path::new(&report).with_extension("part"), js::stringify(&seen)).unwrap();
+        std::fs::rename(Path::new(&report).with_extension("part"), &report).unwrap();
+        return;
+    }
+    let _g = global();
+    let t = TempDir::new("console");
+    let (script, report) = (t.path().join("browser.cmd"), t.path().join("report.json"));
+    let me = std::env::current_exe().unwrap();
+    let name = "unit_tests::a_browser_is_started_without_a_console_window";
+    let lines =
+        format!("@set AOS_CONSOLE_REPORT={}\r\n@\"{}\" --exact {}\r\n@ping -n 61 127.0.0.1 >nul\r\n", report.display(), me.display(), name);
+    std::fs::write(&script, lines).unwrap();
+    std::fs::create_dir_all(t.path().join("notes")).unwrap();
+    let browser =
+        |script: &Path| Headless::new_for_tests(t.path().join("notes"), true, &script.to_string_lossy(), false, t.path().join("profile"));
+    let check = |how: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !report.is_file() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let seen = js::json_parse(&std::fs::read_to_string(&report).unwrap()).unwrap();
+        std::fs::remove_file(&report).unwrap();
+        assert_eq!(seen["window"], false, "{}", how);
+        let programs = seen["programs"].as_array().unwrap();
+        assert!(!programs.is_empty() && !programs.contains(&json!(std::process::id())), "{} shares our console: {:?}", how, programs);
+    };
+
+    let h = browser(&script);
+    let run = start_run(&h);
+    check("a sync");
+    assert!(h.complete(&json!({ "ok": true, "processed": 0 })));
+    done(run.join().unwrap());
+
+    // The login window is never closed by the app: this one ends by itself.
+    let short = t.path().join("login.cmd");
+    std::fs::write(&short, std::fs::read_to_string(&script).unwrap().replace("@ping -n 61 127.0.0.1 >nul\r\n", "")).unwrap();
+    headless::reset_browser_cache_for_tests();
+    browser(&short).launch_setup_browser().unwrap();
+    check("the login window");
+    headless::reset_browser_cache_for_tests();
+    if attached {
+        // SAFETY: this takes no pointer.
+        unsafe { FreeConsole() };
+    }
 }
 
 #[cfg(unix)]

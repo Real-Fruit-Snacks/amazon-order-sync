@@ -67,14 +67,14 @@ run with mode `0600`.
 | `autoSyncEnabled`       | Optional. Enable scheduled headless auto-sync. Default `false`.          |
 | `autoSyncIntervalHours` | Optional. Positive int, hours between headless syncs. Default `24`.      |
 | `browserPath`           | Optional. Explicit browser binary; empty = autodetect on `PATH`.         |
-| `marketplace`           | Optional. The Amazon store that scheduled syncs, review checks and **Set up login** open: `amazon.com`, `amazon.co.uk`, `amazon.de`, `amazon.ca`, `amazon.fr`, `amazon.it`, `amazon.es`, `amazon.co.jp` or `amazon.com.au`. Default `amazon.com`. After changing it, run **Set up login** once for that store. A sync you start from the extension uses the store you have open. |
+| `marketplace`           | Optional. The Amazon store that scheduled syncs, review checks and **Set up login** open: `amazon.com`, `amazon.co.uk`, `amazon.de`, `amazon.ca`, `amazon.fr`, `amazon.it`, `amazon.es`, `amazon.co.jp` or `amazon.com.au`. Default `amazon.com`. After changing it, run **Set up login** once for that store. The review links in the dashboard, in the tray menu and in notes written from then on open it too. A sync you start from the extension uses the store you have open. |
 | `notificationsEnabled`  | Optional. Desktop notifications via `notify-send`. Default `true`.      |
 | `reviewCheckIntervalDays` | Optional. Days between helpful-vote/review checks. Default `7`.        |
 | `reviewCutoffDays`        | Optional. Unposted items from orders older than this are flagged `beyondCutoff`, hidden in Reviews behind a **SHOW OLDER** chip, and skipped by the review-check queue (posted items are unaffected). Default `60`; `0` disables. |
 | `geminiDailyLimit`      | Optional. Positive int, daily Gemini request budget. Default `1000` — set it to your AI Studio tier's daily quota. |
 | `geminiModel`           | Optional. Gemini model id for drafts. Default `gemini-3.1-flash-lite`; try `gemini-3.1-flash` for more specific drafts at higher cost per request. |
 | `geminiTemperature`     | Optional. 0–2, default `0.9`. Higher = more varied phrasing. |
-| `styleExemplars`        | Optional. Default `true`: your 3 most-helpful posted reviews are fed to Gemini as voice samples so drafts sound like you. `false` disables. |
+| `styleExemplars`        | Optional. Default `true`: your 3 most-helpful posted reviews are fed to Gemini as voice samples so drafts sound like you. Drafts that you posted without a change are left out. `false` disables. |
 
 ### Single-instance lock
 
@@ -90,12 +90,15 @@ bypass the lock entirely (dev/tests).
 
 ### Performance at scale
 
-The server keeps an incremental per-file parse cache for your notes: each
-scan walks the note tree (cheap) and re-parses only notes that are new,
-changed (mtime/size), or deleted — a single write no longer re-parses every
-note. With thousands of backfilled orders, `/api/orders` and the headless
-review-checker stay fast and the event loop stays responsive mid-sync.
-Correctness is unchanged: after any write, the next read reflects it.
+The server remembers what it read from your notes. Each refresh lists the
+folders and reads only notes that are new or have another size or date, and
+those the app has written itself. With thousands of imported orders the
+dashboard stays fast during a sync.
+
+It never remembers where a note is: before each change it looks in the folders
+again, so you can move and rename folders while the app runs. A link or junction
+inside `Orders` that leads to another folder is not followed. When the folder of
+a year or a month is one, its orders are not synced and the message names it.
 
 ### Gemini API key
 
@@ -331,18 +334,63 @@ it on Amazon yourself.
    fills in your saved title, text and rating; check them, then submit. It
    leaves the form empty while the review text is still word for word what the
    app wrote, and leaves the stars alone until you have chosen a rating.
-4. On the next sync the extension finds the posted review, imports what you
-   actually posted (title, text, rating) and ticks `- [x] Posted to Amazon?`.
-   Re-syncing never overwrites an existing review or a checked box.
+4. On the next sync the extension finds the posted review and ticks
+   `- [x] Posted to Amazon?`. Your own words stay as they are in the note. When
+   it holds none, or only a draft that you have not changed, it gets the title
+   and text from Amazon. Re-syncing never overwrites a checked box or what you
+   typed next to it under **My Review**.
 
-The app keeps a fingerprint of each draft it writes in
-`<notesPath>/.generated-drafts.json` and compares the letters and digits. The
-first time this version opens notes that already hold Gemini drafts, it cannot
-tell which of them you have edited, so it counts every draft that is not posted
-as unedited. The dashboard says so on each one. Change a word in the ones you
-have finished and save them. The same happens when the file is lost or damaged.
-While it cannot be read, the extension fills in nothing, and a new draft that
-cannot be recorded is not written; the dashboard shows the reason.
+The app knows whose review it is by the link to Amazon above it, and where it
+ends by the checkbox below it. A review can hold any text, also headings, lists
+and `---` lines. A line with `**Rating:**` can stand above the words or below
+them; the first one with stars in it counts. Another sign in the checkbox, such
+as `[-]` or `[/]`, stays until the review is posted.
+
+Before the app writes over a note, it compares the old text with the new one.
+Everything of yours has to be in both, and with the same product: the words,
+stars and ticks under **My Review**, what you typed around them, features you
+changed, the ratings, votes and tones in the properties, and properties and
+comments of your own. Otherwise the app leaves the note as it is and names the
+line. A sync goes on with the next order. You find the reason in the dashboard,
+the extension's activity list or the server log.
+
+The app looks at a note once more in the moment it writes to it. When an editor
+or a sync program has changed, moved, deleted or replaced it by then, the app
+starts again with what is there now. Windows lets no other program in between.
+On Linux, a program that writes into the same file in that very moment can lose
+what it wrote. While the app writes, all of the new text is also in a file such
+as `Order-111-2222222-3333333 (copy).txt` beside the note. If you find one, the
+app or the computer stopped in the middle: compare the two, then delete it.
+
+This happens when you have deleted so much that the app cannot tell which
+product a line belongs to. It also happens when you type a line outside the
+products, for example below the order's total, or put another picture in the
+place of a product's own. Put it under **My Review** instead, and it stays. The
+order's number, date, total, status and address and the names, prices and
+pictures of its products are written anew, so what you add to one of these lines
+goes at the next sync. A line below a product's name stays.
+
+A product that the order no longer lists, because you cancelled or returned it,
+stays in the note below the others when it has a review, features or anything
+else that can be yours. Delete its part of the note when you do not want it, from
+its name to the `---` below its checkbox. At the next sync its values leave the
+properties too.
+
+The app keeps a fingerprint of each draft it writes, and of each review it gets
+from Amazon, in `<notesPath>/.generated-drafts.json`. Only what it finds there
+for the same product of the same order, or knows as one of its templates, makes
+room for a newer text. Before it fills in Amazon's form it compares the letters
+and digits.
+
+The first time this version opens notes that already hold Gemini drafts, it
+cannot tell which of them you have edited. It writes over none of them, but it
+counts every draft that is not posted as unedited and leaves Amazon's form empty
+for it. The dashboard says so on each one. Change a word in the ones you have
+finished and save them. The same happens when the file is lost or damaged. While
+it cannot be read, the extension fills in nothing, and a new draft that cannot
+be recorded is not written; the dashboard shows the reason. If you sync the
+notes folder between computers and your sync program keeps a second copy of the
+file, the app reads both.
 
 ## Windows tray menu
 

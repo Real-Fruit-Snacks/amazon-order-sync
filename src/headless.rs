@@ -505,9 +505,11 @@ fn detached(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        // A browser opens its own windows. A console program, such as the scripts the tests run in
+        // its place, gets a hidden console: without one, Windows opens a visible one for each
+        // program that the script starts. DETACHED_PROCESS would undo this flag.
+        cmd.creation_flags(crate::winproc::CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
 }
 

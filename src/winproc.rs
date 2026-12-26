@@ -20,9 +20,11 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
+/// The program runs with a console that has no window. Only console programs heed it.
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// No console window for helper commands (taskkill) when we have none.
 pub fn no_window(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
