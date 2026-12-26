@@ -847,6 +847,23 @@ fn an_order_lookup_always_agrees_with_a_full_walk() {
         assert_eq!(store.finder.listed.load(Ordering::SeqCst), if cfg!(windows) { 3 } else { all });
     };
 
+    // A folder that changed a moment ago is listed each time, because the next change could get
+    // the same time. A busy computer gets several tries to do this within the 2 seconds.
+    remember();
+    #[cfg(windows)]
+    assert!((0..20).any(|_| {
+        put(&month(20).join("passing.txt"));
+        std::fs::remove_file(month(20).join("passing.txt")).unwrap();
+        let changed = std::time::Instant::now();
+        assert_eq!(find(999), None);
+        store.finder.listed.store(0, Ordering::SeqCst);
+        assert_eq!(find(999), None);
+        let listed = store.finder.listed.load(Ordering::SeqCst);
+        let in_time = changed.elapsed() < Duration::from_millis(1_500);
+        assert!(!in_time || listed == 4, "{} folders listed", listed);
+        in_time
+    }));
+
     // Each change goes to a folder that was remembered until now.
     remember();
     std::fs::rename(note(&month(0), 0), note(&month(1), 0)).unwrap();
