@@ -74,7 +74,7 @@ run with mode `0600`.
 | `geminiDailyLimit`      | Optional. Positive int, daily Gemini request budget. Default `1000` — set it to your AI Studio tier's daily quota. |
 | `geminiModel`           | Optional. Gemini model id for drafts. Default `gemini-3.1-flash-lite`; try `gemini-3.1-flash` for more specific drafts at higher cost per request. |
 | `geminiTemperature`     | Optional. 0–2, default `0.9`. Higher = more varied phrasing. |
-| `styleExemplars`        | Optional. Default `true`: your 3 most-helpful posted reviews are fed to Gemini as voice samples so drafts sound like you. `false` disables. |
+| `styleExemplars`        | Optional. Default `true`: your 3 most-helpful posted reviews are fed to Gemini as voice samples so drafts sound like you. Drafts that you posted without a change are left out. `false` disables. |
 
 ### Single-instance lock
 
@@ -97,7 +97,8 @@ dashboard stays fast during a sync.
 
 It never remembers where a note is: before each change it looks in the folders
 again, so you can move and rename folders while the app runs. A link or junction
-inside `Orders` that leads to another folder is not followed.
+inside `Orders` that leads to another folder is not followed. When the folder of
+a year or a month is one, its orders are not synced and the message names it.
 
 ### Gemini API key
 
@@ -341,7 +342,9 @@ it on Amazon yourself.
 
 The app knows whose review it is by the link to Amazon above it, and where it
 ends by the checkbox below it. A review can hold any text, also headings, lists
-and `---` lines.
+and `---` lines. A line with `**Rating:**` can stand above the words or below
+them; the first one with stars in it counts. Another sign in the checkbox, such
+as `[-]` or `[/]`, stays until the review is posted.
 
 Before the app writes over a note, it compares the old text with the new one.
 Everything of yours has to be in both, and with the same product: the words,
@@ -351,22 +354,33 @@ comments of your own. Otherwise the app leaves the note as it is and names the
 line. A sync goes on with the next order. You find the reason in the dashboard,
 the extension's activity list or the server log.
 
+The app looks at a note once more in the moment it writes to it. When an editor
+or a sync program has changed, moved, deleted or replaced it by then, the app
+starts again with what is there now. Windows lets no other program in between.
+On Linux, a program that writes into the same file in that very moment can lose
+what it wrote. While the app writes, all of the new text is also in a file such
+as `Order-111-2222222-3333333 (copy).txt` beside the note. If you find one, the
+app or the computer stopped in the middle: compare the two, then delete it.
+
 This happens when you have deleted so much that the app cannot tell which
 product a line belongs to. It also happens when you type a line outside the
 products, for example below the order's total, or put another picture in the
 place of a product's own. Put it under **My Review** instead, and it stays. The
 order's number, date, total, status and address and the names, prices and
 pictures of its products are written anew, so what you add to one of these lines
-goes at the next sync.
+goes at the next sync. A line below a product's name stays.
 
 A product that the order no longer lists, because you cancelled or returned it,
 stays in the note below the others when it has a review, features or anything
-else that can be yours. Delete its part of the note when you do not want it.
+else that can be yours. Delete its part of the note when you do not want it, from
+its name to the `---` below its checkbox. At the next sync its values leave the
+properties too.
 
 The app keeps a fingerprint of each draft it writes, and of each review it gets
 from Amazon, in `<notesPath>/.generated-drafts.json`. Only what it finds there
-or knows as one of its templates makes room for a newer text. Before it fills in
-Amazon's form it compares the letters and digits.
+for the same product of the same order, or knows as one of its templates, makes
+room for a newer text. Before it fills in Amazon's form it compares the letters
+and digits.
 
 The first time this version opens notes that already hold Gemini drafts, it
 cannot tell which of them you have edited. It writes over none of them, but it

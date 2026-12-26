@@ -12,13 +12,20 @@ Looking up notes is faster, and a sync keeps more of what you type or change in 
 - Before the app writes over a note, it checks that everything of yours is still there and with the same product. If not, it leaves the note as it is and names the line. This goes for a sync, for saving, marking and **Regenerate**, and for the review check. Earlier versions could drop a review, or give it and its checkbox to the product next to it, after you had deleted a heading or a link.
 - Properties and comments that you add to a note stay at a sync, and so do features you changed. A sync no longer drops a line or a picture that you put elsewhere in the note, such as below the order's total. It asks you to move it first.
 - Your own words also stay when the app finds your posted review on Amazon. It then only ticks the checkbox. Amazon's text goes into an empty review, or takes the place of a draft you have not changed.
-- A product that an order no longer lists stays in the note, below the others. Delete its part of the note when you do not want it.
+- A product that an order no longer lists stays in the note, below the others. Delete its part of the note when you do not want it, and its values in the properties go too.
+- A sign of your own in the checkbox, such as `[-]` or `[/]`, stays until the review is posted.
 - The dashboard says why a review could not be saved or marked as posted.
-- Stars, votes, tone, brand and price are kept however an editor writes a note's lists. Names keep their apostrophes, as in Levi's. Ratings typed as `4/5` or `★★★★` count.
+- Stars, votes, tone, brand and price are kept however an editor writes a note's lists. Names keep their apostrophes, as in Levi's. Ratings typed as `4/5` or `★★★★` count, also below the words.
 - Lists, checkboxes, headings and `---` lines in a review no longer cut it off.
 - A draft counts as edited wherever you change a word in it.
-- Saves made at the same moment no longer undo each other, also when an editor or a sync program writes to the same note. **Regenerate** leaves a review alone that you changed or marked as posted while the draft was being written.
-- A name, status or address that Amazon breaks into several lines goes on one line.
+- Saves made in the dashboard at the same moment no longer undo each other. When an editor or a sync program changes, moves, deletes or replaces a note while the app is about to write to it, the app starts again with what is there. On Windows no other program gets in between. On Linux, what a program writes into the same file in that very moment can still be lost.
+- If the app or the computer stops in the middle of a write, all of the note is also in a file beside it that ends in `(copy).txt`.
+- A note that is marked as read-only is left alone on Linux too.
+- **Regenerate** leaves a review alone that you changed or marked as posted while the draft was being written.
+- A name, status or address that Amazon breaks into several lines goes on one line. Features that read like a review link or a checkbox no longer break the note.
+- Drafts that you posted without changing a word are no longer used as samples of your own voice.
+- A comment behind the date or another property no longer shows up in the dashboard.
+- When the folder of a year or a month is a link to another folder, a sync says so. Earlier versions wrote notes there that the dashboard never showed.
 - The app no longer writes over a note that is not saved as UTF-8. It asks you to save it again first.
 - A note that moves to another folder during a sync or an import no longer gets a second copy.
 - Review links in notes, the dashboard and the tray open the Amazon store from your settings.
