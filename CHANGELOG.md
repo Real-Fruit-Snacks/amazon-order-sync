@@ -9,7 +9,8 @@ Looking up notes is faster, and a sync keeps more of what you type or change in 
 
 - Checks and imports are faster with thousands of notes on an NTFS drive. In a test with 5,000 notes, 100 new orders took about 4 seconds instead of 10 to 11. Saving a review no longer makes the dashboard read every note again.
 - Everything you type under **My Review** is kept at the next sync, also when you deleted the checkbox or the link. What you typed above the link or below the checkbox stays there.
-- When a note no longer says which product a review, a rating or a vote count belongs to, a sync leaves the note as it is and says what to put back. Earlier versions could give a review and its checkbox to the product next to it. The same goes for a review of a product that the order no longer lists, which used to be dropped.
+- Before the app writes over a note, it checks that everything of yours is still there and with the same product. If not, it leaves the note as it is and names the line. This goes for a sync, for saving, marking and **Regenerate**, and for the review check. Earlier versions could drop a review, or give it and its checkbox to the product next to it, after you had deleted a heading or a link.
+- Properties and comments that you add to a note stay at a sync, and so do features you changed. A sync no longer drops a line or a picture that you put elsewhere in the note, such as below the order's total. It asks you to move it first.
 - The dashboard says why a review could not be saved or marked as posted.
 - Stars, votes, tone, brand and price are kept however an editor writes a note's lists. Names keep their apostrophes, as in Levi's. Ratings typed as `4/5` or `★★★★` count.
 - Lists, checkboxes, headings and `---` lines in a review no longer cut it off.
@@ -18,6 +19,7 @@ Looking up notes is faster, and a sync keeps more of what you type or change in 
 - A note that moves to another folder during a sync or an import no longer gets a second copy.
 - Review links in notes, the dashboard and the tray open the Amazon store from your settings.
 - If your sync program keeps a second copy of the draft record, the app reads both.
+- If several computers share your notes folder, update all of them together. Version 3.2.0 and this one do not agree on which drafts count as unedited.
 
 ## [3.2.0] — 2026-12-25
 

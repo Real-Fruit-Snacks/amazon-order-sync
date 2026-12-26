@@ -4,7 +4,7 @@
 
 use crate::js::{self, find, re, to_str, to_str_or_empty};
 use crate::lists::{self, Field};
-use crate::sections::{Layout, Section};
+use crate::sections::{self, Layout, Section};
 use serde_json::{json, Map, Value};
 
 pub const REVIEW_HEADER: &str = "#### 📝 My Review";
@@ -33,19 +33,31 @@ pub fn parse_aligned_array(text: &str, field: &str) -> Vec<String> {
     }
 }
 
-/// One value of a list for each of `count` products. Fails when nobody can tell which value
+/// The product numbers in the properties, with an empty one for each item that has none. The first
+/// versions wrote `null` or `undefined` there.
+pub fn products(properties: &str) -> Vec<String> {
+    let asins = parse_aligned_array(properties, "asin").into_iter();
+    asins.map(|asin| if matches!(asin.as_str(), "null" | "undefined") { String::new() } else { asin }).collect()
+}
+
+/// One value of a list for each of the `products`. Fails when nobody can tell which value
 /// belongs to which product, because the list has more or fewer.
-pub fn values(properties: &str, field: &str, count: usize) -> Result<Vec<String>, String> {
+pub fn values(properties: &str, field: &str, products: &[String]) -> Result<Vec<String>, String> {
     let entries = match lists::field(properties, field) {
         Field::Missing => Vec::new(),
         Field::List(list) => list.entries,
         Field::Unreadable => return Err(format!("its list \"{}\" cannot be read", field)),
     };
-    if entries.len() == count {
+    if entries.len() == products.len() {
         return Ok(entries);
     }
     if entries.iter().all(|v| v.is_empty() || v == "0") {
-        return Ok(vec![String::new(); count]);
+        return Ok(vec![String::new(); products.len()]);
+    }
+    if entries.len() == products.iter().filter(|asin| !asin.is_empty()).count() {
+        // Up to 3.2.0 such a list had no entry for an item without a number.
+        let mut entries = entries.into_iter();
+        return Ok(products.iter().map(|asin| if asin.is_empty() { None } else { entries.next() }.unwrap_or_default()).collect());
     }
     Err(format!("its lists \"asin\" and \"{}\" are not equally long", field))
 }
@@ -213,7 +225,7 @@ pub fn image_path_from_url(url: Option<&Value>, asin: Option<&Value>) -> Option<
 /// Changes the lines of a review that would end it, or start another product, in a note.
 pub fn safe_review_text(s: &str) -> String {
     let s = js::replace_str(re(r"^[ \t]*-{3,}[ \t]*$", "gm"), s, true, "- - -");
-    let s = js::replace_str(re(r"^###(?=\s)", "gm"), &s, true, "####");
+    let s = js::replace_str(re(r"^###(?=\s|$)", "gm"), &s, true, "####");
     let s = js::replace_str(re(r"^####[ \t]*(?=📝 My Review)", "gm"), &s, true, "");
     let checkbox = re(r"^([ \t]*[-*+][ \t]*)\[[^\]\n]*\][ \t]*(?=Posted to Amazon\?)", "gm");
     js::replace_with(checkbox, &s, true, |m, s| m.group(s, 1).unwrap_or("").to_string())
@@ -226,7 +238,8 @@ pub fn without_placeholder(block: &str) -> String {
 }
 
 /// A rating as people write one: `4`, `4/5`, `4 out of 5 stars`, `4 ★` or `★★★★☆`.
-const RATING: &str = r"\*\*Rating:\*\*[ \t]*((?:[\d.,\/]+[ \t]*(?:(?:out[ \t]+)?of[ \t]*\d+)?)?[ \t]*(?:[Ss]tars?\b|[★☆⭐\uFE0F]+)?)";
+const RATING: &str =
+    r"\*\*Rating:\*\*[ \t]*((?:[\d.,]+[ \t]*(?:(?:\/|(?:out[ \t]+)?of)[ \t]*[\d.,]+)?)?[ \t]*(?:[Ss]tars?\b|[★☆⭐\uFE0F]+)?)";
 
 /// The star rating written in a review, if there is one.
 pub fn written_rating(review: &str) -> Option<f64> {
@@ -257,6 +270,11 @@ pub fn draft_key(text: &str) -> Option<String> {
     }
     let hash = words.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
     Some(format!("{:016x}", hash))
+}
+
+/// Identifies a draft by its title and words. None when there are no words.
+pub fn titled_draft_key(title: &str, text: &str) -> Option<String> {
+    draft_key(text).and_then(|_| draft_key(&format!("{} {}", title, text)))
 }
 
 /// The key that 3.2.0 gave a text with a line that starts with `- [` or `---`: of the words before it.
@@ -337,6 +355,8 @@ pub struct ItemExtra {
     pub rating: Option<Value>,
     pub helpful_votes: Option<f64>,
     pub tone: String,
+    /// None = those of the item.
+    pub features: Option<String>,
     /// What the owner typed around the review: above the link, behind the checkbox and below it.
     pub above: String,
     pub remark: String,
@@ -345,6 +365,17 @@ pub struct ItemExtra {
 
 fn nullish(v: &Option<Value>) -> bool {
     matches!(v, None | Some(Value::Null))
+}
+
+/// The features that an import from Amazon's export writes. The product page has better ones.
+pub fn imported_features(quantity: i64) -> String {
+    format!("- Quantity: {}\n- Source: Amazon data export", quantity)
+}
+
+/// The features in a note, when they are worth keeping: somebody may have changed them.
+pub fn kept_features(features: &str) -> Option<String> {
+    let imported = |line: &str| line.trim().is_empty() || js::test(re(r"^\s*- (?:Quantity: \d+|Source: Amazon data export)\s*$", ""), line);
+    Some(features.replace("\r\n", "\n")).filter(|text| !text.lines().all(imported))
 }
 
 /// `depth` counts the directories between this file and the Orders root. `marketplace` is the
@@ -400,7 +431,7 @@ pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize, marketpla
             "\n### {}\n\n![image]({})\n\n#### Features\n{}\n\n{}\n{}{}(https://www.{}/review/create-review?asin={})\n\n{}\n- [{}] Posted to Amazon?{}\n{}\n---\n",
             to_str(prop(item, "name")),
             href,
-            to_str(prop(item, "features")),
+            sections::safe_features(&extra.features.clone().unwrap_or_else(|| to_str(prop(item, "features")))),
             REVIEW_HEADER,
             above,
             REVIEW_LINK,
@@ -438,6 +469,20 @@ pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize, marketpla
         to_str(prop(payload, "ship_to")),
         items_content,
     )
+}
+
+/// A new note with what somebody added to the properties of the old one.
+pub fn keep_properties(note: String, old: &str) -> String {
+    let added = lists::added(frontmatter(old).unwrap_or_default());
+    let Some(at) = lists::properties(&note).filter(|_| !added.is_empty()) else { return note };
+    let mut lines: Vec<String> = note[at.clone()].lines().map(String::from).collect();
+    for (name, text) in added {
+        match lines.iter_mut().find(|line| !name.is_empty() && line.starts_with(&format!("{}:", name))) {
+            Some(line) => line.push_str(&format!(" {}", text)),
+            None => lines.push(text),
+        }
+    }
+    format!("{}{}{}", &note[..at.start], lines.join("\n"), &note[at.end..])
 }
 
 // ---------------------------------------------------------------------------
@@ -480,7 +525,7 @@ pub struct ParsedNote {
 pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn Fn(&str) -> Option<String>) -> Option<ParsedNote> {
     let fm = frontmatter(content)?;
     let layout = Layout::read(content);
-    let list = |field: &str| values(fm, field, layout.products.len()).unwrap_or_default();
+    let list = |field: &str| values(fm, field, &layout.products).unwrap_or_default();
     let (brands, prices, ratings, urls) = (list("brand"), list("price"), list("rating"), list("url"));
     let (revieweds, votes, tones) = (list("reviewed"), list("helpful_votes"), list("tone"));
     let date_str = scalar_field(fm, "date");
@@ -490,7 +535,7 @@ pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn 
     let mut items = Vec::new();
     for section in &layout.sections {
         let i = section.product;
-        let asin = get(&layout.products, i);
+        let asin = layout.asin(section).to_string();
         // Words that may be another product's are not shown as this one's.
         let review = if section.clear { section.review() } else { "" };
         let (title, review_text) = title_and_text(review);
@@ -535,14 +580,9 @@ pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn 
 // ---------------------------------------------------------------------------
 
 /// The title and the words of a review, without its rating.
-fn title_and_text(review: &str) -> (String, String) {
+pub fn title_and_text(review: &str) -> (String, String) {
     let part = |pattern: &str| find(re(pattern, ""), review).map_or("", |m| js::trim(m.group(review, 1).unwrap_or("")));
     (part(r"\*\*Title:\*\*[ \t]*(.+)").to_string(), part(r"\*\*Review:\*\*([\s\S]*)$").to_string())
-}
-
-/// The words of a review, without its title and rating.
-pub fn review_text(review: &str) -> String {
-    title_and_text(review).1
 }
 
 /// The title and text of a review, as the review form gets them. None while one is empty.
@@ -552,39 +592,48 @@ pub fn review_in_section(section: &Section) -> Option<(String, String)> {
     written.then_some((title, text))
 }
 
-pub fn update_review_block(md: &str, asin: &str, title: &str, text: &str, rating: Option<f64>) -> Option<String> {
+/// The title and the words of a review as they go into a note.
+pub fn review_lines(title: &str, text: &str) -> String {
     let title = js::replace_str(re(r"\r?\n", "g"), &safe_review_text(title), true, " ");
-    let text = safe_review_text(text);
+    format!("**Title:** {}\n**Review:** {}", title, safe_review_text(text))
+}
+
+pub fn update_review_block(md: &str, asin: &str, title: &str, text: &str, rating: Option<f64>) -> Option<String> {
     let layout = Layout::read(md);
     let section = layout.of(asin)?;
     let rating_line = match rating {
         Some(r) => Some(format!("**Rating:** {}", normalize_rating(r))),
         None => find(re(r"^\*\*Rating:\*\*[^\n]*$", "m"), section.review()).map(|m| m.text(section.review()).to_string()),
     };
-    section.with_review(&format!("{}**Title:** {}\n**Review:** {}", rating_line.map(|l| l + "\n").unwrap_or_default(), title, text))
+    Some(section.with_review(&format!("{}{}", rating_line.map(|l| l + "\n").unwrap_or_default(), review_lines(title, text))))
 }
 
-/// Put one value into a list. None when the list does not have a value for each product, or
+/// Put one value into a list. Fails when the list does not have a value for each product, or
 /// cannot be read: writing it back would move or lose the others.
-pub fn set_frontmatter_array_value(md: &str, field: &str, asin: &str, value: &str) -> Option<String> {
-    let at = lists::properties(md)?;
+pub fn set_frontmatter_array_value(md: &str, field: &str, asin: &str, value: &str) -> Result<String, String> {
+    let at = lists::properties(md).unwrap_or_default();
     let fm = &md[at.clone()];
-    let asins = parse_aligned_array(fm, "asin");
-    let index = asins.iter().position(|a| a == asin)?;
-    let mut values = values(fm, field, asins.len()).ok()?;
+    let products = products(fm);
+    let index = products.iter().position(|a| a == asin).ok_or_else(|| format!("its list \"asin\" does not have {}", asin))?;
+    let mut values = values(fm, field, &products)?;
     values[index] = value.to_string();
-    let line = format!("{}: [{}]", field, values.iter().map(|v| yaml_escape(v)).collect::<Vec<_>>().join(", "));
+    let mut line = format!("{}: [{}]", field, values.iter().map(|v| yaml_escape(v)).collect::<Vec<_>>().join(", "));
     let mut out = md.to_string();
     match lists::field(fm, field) {
-        Field::List(old) => out.replace_range(at.start + old.range.start..at.start + old.range.end, &line),
+        Field::List(old) => {
+            for (_, comment) in old.comments.iter().filter(|(at, _)| *at < old.range.end) {
+                line.push_str(&format!(" {}", comment));
+            }
+            out.replace_range(at.start + old.range.start..at.start + old.range.end, &line);
+        }
         _ => out.insert_str(at.end, &format!("{}{}", if md[at.end..].starts_with('\r') { "\r\n" } else { "\n" }, line)),
     }
-    Some(out)
+    Ok(out)
 }
 
 /// Tick or clear the checkbox of a product. Returns (new content, changed).
 pub fn set_checkbox(content: &str, asin: &str, posted: bool) -> (String, bool) {
-    let new = Layout::read(content).of(asin).and_then(|section| section.with_checkbox(posted)).unwrap_or_else(|| content.to_string());
+    let new = Layout::read(content).of(asin).map_or_else(|| content.to_string(), |section| section.with_checkbox(posted));
     let changed = new != content;
     (new, changed)
 }

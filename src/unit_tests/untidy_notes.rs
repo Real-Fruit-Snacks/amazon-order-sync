@@ -2,6 +2,7 @@
 //! it cannot tell which product a review belongs to.
 
 use super::*;
+use crate::owned::{Meant, What};
 
 const A: &str = "B0UNTIDY0A";
 const B: &str = "B0UNTIDY0B";
@@ -50,7 +51,7 @@ impl Vault {
         note_text(self.store(), "7-1")
     }
     fn write(&self, text: &str) {
-        self.store().write_markdown_atomic(&self.store().find_order_file("7-1").unwrap(), text).unwrap();
+        self.store().overwrite(&self.store().find_order_file("7-1").unwrap(), text).unwrap();
     }
     /// Change the note as an editor would. The change must be one.
     fn edit(&self, change: impl Fn(&str) -> String) {
@@ -75,6 +76,11 @@ impl Vault {
 /// Without the lines that match.
 fn without(text: &str, line: &str) -> String {
     js::replace_str(js::re(&format!("^{}.*\n", line), "gm"), text, true, "")
+}
+
+/// With the picture of each product.
+fn with_pictures(text: &str) -> String {
+    [A, B].iter().fold(text.into(), |t, asin| t.replacen("![image]()", &format!("![image](../../assets/{asin}.jpg)"), 1))
 }
 
 /// Without the first product, from its heading to the next one.
@@ -239,6 +245,14 @@ fn a_line_typed_in_an_editor_does_not_end_a_review() {
         assert_eq!((&v.item(A)["reviewText"], &v.item(A)["posted"]), (&json!(words), &json!(true)));
         assert_eq!(v.item(B)["posted"], false);
         assert_eq!(v.text().matches("Posted to Amazon?").count(), 2, "{}", v.text());
+        // Nor when all below the words is gone.
+        assert_eq!(v.save(B, "Mine", "Words of the last one.", 4), 200);
+        v.edit(|t| t.replace("Words of the last one.", words));
+        v.edit(|t| t[..t.rfind("- [ ] Posted").unwrap()].into());
+        for _ in 0..2 {
+            assert_eq!(v.item(B)["reviewText"], words);
+            assert_eq!(v.sync(), 200);
+        }
     }
 }
 
@@ -387,7 +401,7 @@ fn a_change_anywhere_in_a_draft_makes_it_the_owners() {
     let drafted = store::read_text(&file).unwrap();
     assert!(drafted.contains(draft) && offered(&store, A)["error"].is_string());
     for own in ["Good:\n--- Fit ---\nToo wide for me.", "Good:\n--- Fit ---\nIt fits.\n- [x] my own words"] {
-        store.write_markdown_atomic(&file, &drafted.replace(draft, own)).unwrap();
+        store.overwrite(&file, &drafted.replace(draft, own)).unwrap();
         assert_eq!(offered(&store, A)["text"], own);
     }
 }
@@ -407,7 +421,7 @@ fn a_draft_of_3_2_0_still_counts_as_unedited() {
     assert!(offered(&store, A)["error"].is_string());
     let file = store.find_order_file("7-6").unwrap();
     let own = store::read_text(&file).unwrap().replace("It fits.", "Too wide for me.");
-    store.write_markdown_atomic(&file, &own).unwrap();
+    store.overwrite(&file, &own).unwrap();
     assert_eq!(offered(&store, A)["text"], "Good:\n--- Fit ---\nToo wide for me.");
 }
 
@@ -418,7 +432,7 @@ fn a_review_posted_during_a_regenerate_stays() {
     sync(&bare, order("7-3", json!([widget(A)])));
     let file = bare.find_order_file("7-3").unwrap();
     let own = notes::update_review_block(&store::read_text(&file).unwrap(), A, "Mine", "My own words.", Some(3.0)).unwrap();
-    bare.write_markdown_atomic(&file, &own).unwrap();
+    bare.overwrite(&file, &own).unwrap();
     let note = file.clone();
     let mock = Mock::new(move |_, _, _| {
         std::fs::write(&note, notes::set_checkbox(&std::fs::read_to_string(&note).unwrap(), A, true).0).unwrap();
@@ -437,7 +451,7 @@ fn a_note_moved_during_a_sync_is_not_written_twice() {
     sync(&store, order("7-4", json!([widget(A)])));
     let file = store.find_order_file("7-4").unwrap();
     let own = notes::update_review_block(&store::read_text(&file).unwrap(), A, "Mine", "My own words.", None).unwrap();
-    store.write_markdown_atomic(&file, &own).unwrap();
+    store.overwrite(&file, &own).unwrap();
     // While the sync waits for a picture, the note goes to another folder and gets another word.
     let archive = t.path().join("Orders/Archive/Order-7-4.md");
     let (from, to) = (file.clone(), archive.clone());
@@ -472,233 +486,726 @@ fn an_import_never_makes_a_second_note() {
     assert_eq!(std::fs::read_to_string(&restored).unwrap(), before);
 }
 
-/// A line of a note, and what it is.
-type Line = (String, String);
+// ---------------------------------------------------------------------------
+// What a write over an old note must never do
+// ---------------------------------------------------------------------------
 
-/// Two products with a review each. Every word of the owner says whose it is.
-fn lines_of_a_note(words: &str) -> Vec<Line> {
-    let mut note: Vec<Line> = Vec::new();
-    let mut add = |what: &str, text: &str| note.extend(text.split('\n').map(|line| (what.to_string(), line.to_string())));
-    add("", "---\ntype: order\norder_id: \"7-9\"\ndate: \"August 1, 2026\"\ntotal: \"$9.99\"\nstatus: \"Delivered\"\nship_to: \"Tester\"");
-    add("", "brand: [\"Acme\", \"Acme\"]\nprice: [\"$9.99\", \"$9.99\"]");
-    add("asin", &format!("asin: [\"{A}\", \"{B}\"]"));
-    add("", &format!("url: [\"https://www.amazon.com/dp/{A}\", \"https://www.amazon.com/dp/{B}\"]\nreviewed: [true, false]"));
-    add("rating", "rating: [\"2\", \"4\"]");
-    add("votes", "helpful_votes: [3, 9]");
-    add("", "---\n# Order 7-9\n\n**Order Date:** August 1, 2026\n**Total:** $9.99\n**Status:** Delivered\n**Ship To:** Tester\n\n---\n");
-    add("items", "## 📦 Items\n");
-    for (product, asin, name, stars) in [("a", A, "Lamp", "★★"), ("b", B, "Bulb", "4 out of 5")] {
-        let mut add = |what: &str, text: &str| add(&format!("{} {}", product, what), text);
-        add("name", &format!("### {}\n", name));
-        add("picture", "![image]()\n");
-        add("features", "#### Features");
-        add("feature", "- feature\n");
-        add("header", notes::REVIEW_HEADER);
-        add("above", &format!("above-{product}\n"));
-        add("link", &format!("[✍️ Leave a Review on Amazon](https://www.amazon.com/review/create-review?asin={})", asin));
-        add("words", &format!("\n**Rating:** {}\n**Title:** title-{product}\n**Review:** {}", stars, words.replace('@', product)));
-        add("box", &format!("- [{}] Posted to Amazon? remark-{product}", if product == "a" { "x" } else { " " }));
-        add("below", &format!("\nbelow-{product}\n"));
-        add("rule", "---\n");
+impl Vault {
+    /// The two products as `items`, each with its number unless it is empty.
+    fn sync_items(&self, items: &[(&str, &str)]) -> (u16, String) {
+        let items: Vec<Value> = items
+            .iter()
+            .map(|(name, asin)| {
+                let mut item = widget(asin);
+                item["name"] = json!(name);
+                if asin.is_empty() {
+                    item["asin"] = Value::Null;
+                }
+                item
+            })
+            .collect();
+        self.answer("/api/sync", order("7-1", json!(items)))
     }
-    note
-}
-
-/// Every way to damage a note that one line of it, one product or one stretch can suffer.
-fn damages() -> Vec<String> {
-    let mut all: Vec<String> =
-        ["asin", "rating", "votes", "items", "properties", "first asin", "first rating", "swap"].map(String::from).into();
-    for product in ["a", "b"] {
-        for part in ["name", "picture", "features", "header", "link", "box", "brackets", "rule", "whole", "copy", "above"] {
-            all.push(format!("{} {}", product, part));
-        }
+    /// The status and the reason.
+    fn answer(&self, path: &str, body: Value) -> (u16, String) {
+        self.site.answer(path, body)
     }
-    all.extend(["a box > b name", "a box > b features", "a link > b picture", "a rule > b header"].map(String::from));
-    all
-}
-
-fn damaged(note: &[Line], damage: &str) -> Vec<Line> {
-    let of = |product: &str| note.iter().filter(|(what, _)| what.starts_with(product)).cloned().collect::<Vec<_>>();
-    let change = |what: &str, from: &str, to: &str| {
-        note.iter().map(|(w, line)| (w.clone(), if w == what { line.replace(from, to) } else { line.clone() })).collect::<Vec<_>>()
-    };
-    let without = |gone: &dyn Fn(&str) -> bool| note.iter().filter(|(what, _)| !gone(what)).cloned().collect::<Vec<_>>();
-    match damage.split_once(' ') {
-        _ if damage == "first asin" => change("asin", &format!("\"{A}\", "), ""),
-        _ if damage == "first rating" => change("rating", "\"2\", ", ""),
-        _ if damage == "properties" => {
-            let end = note.iter().rposition(|(_, line)| line.starts_with("# Order")).unwrap_or(0);
-            note[end..].to_vec()
-        }
-        _ if damage.contains(" > ") => {
-            let (from, to) = damage.split_once(" > ").unwrap();
-            let at = |what: &str| note.iter().position(|(w, _)| w == what);
-            match at(from).zip(at(to)).filter(|(from, to)| from < to) {
-                Some((from, to)) => [&note[..from], &note[to + 1..]].concat(),
-                None => note.to_vec(),
-            }
-        }
-        _ if damage == "swap" => {
-            let rest = without(&|what| what.starts_with("a ") || what.starts_with("b "));
-            [rest, of("b "), of("a ")].concat()
-        }
-        Some((product, "whole")) => without(&|what| what.starts_with(&format!("{} ", product))),
-        Some((product, "copy")) => [note.to_vec(), of(&format!("{} ", product))].concat(),
-        Some((product, "brackets")) => {
-            let ticked = if product == "a" { "- [x] " } else { "- [ ] " };
-            note.iter()
-                .map(|(what, line)| match (what.strip_prefix(product), line.strip_prefix(ticked)) {
-                    // With its remark it would be a sentence, not a checkbox.
-                    (Some(" box"), Some(_)) => (what.clone(), "Posted to Amazon?".to_string()),
-                    _ => (what.clone(), line.clone()),
-                })
-                .collect()
-        }
-        _ => without(&|what| what == damage),
+    /// The request is refused with a reason that has these words, and the note stays as it is.
+    fn refuses(&self, (status, why): (u16, String), before: &str, words: &str) {
+        assert_ne!(status, 200, "{}", self.text());
+        assert_eq!(self.text(), before);
+        assert!(why.contains(words), "{}", why);
     }
-}
-
-/// The owner's words in a text or an answer, each once.
-fn owned(text: &str) -> std::collections::BTreeSet<String> {
-    let text = text.replace("\\r", "").replace("\\n", " ");
-    js::find_all(js::re(r"[a-z]+-[ab]\b", "g"), &text).iter().map(|m| m.text(&text).to_string()).collect()
-}
-
-/// The two products as the dashboard shows them.
-fn shown(text: &str) -> [Value; 2] {
-    let items = notes::parse_note(text, "", 0.0, &|_| None).map(|p| p.order["items"].clone()).unwrap_or(json!([]));
-    [A, B].map(|asin| items.as_array().unwrap().iter().find(|i| i["asin"] == asin).cloned().unwrap_or(Value::Null))
-}
-
-/// Read, save, mark and sync one damaged note. Gives the reason when the sync refused.
-fn try_note(store: &Store, file: &Path, text: &str, words: &str) -> Option<String> {
-    let before = shown(text);
-    let mine = |product: usize, words: &std::collections::BTreeSet<String>| {
-        let other = ["-b", "-a"][product];
-        assert!(!words.iter().any(|w| w.ends_with(other)), "{:?} went to product {}", words, product);
-    };
-    for (product, item) in before.iter().enumerate() {
-        mine(product, &owned(&item.to_string()));
-    }
-
-    // The form gets the whole review of its own product, or nothing.
-    store.write_markdown_atomic(file, text).unwrap();
-    for (product, asin) in [A, B].into_iter().enumerate() {
-        let reply = http::find_review(store, asin);
-        if reply.status == 200 {
-            let form = owned(&String::from_utf8_lossy(&reply.body));
-            mine(product, &form);
-            assert!(form.is_superset(&owned(&words.replace('@', ["a", "b"][product]))), "the form gets only {:?}", form);
-        }
-    }
-
-    // Marking and saving change their own product only.
-    for (product, asin) in [A, B].into_iter().enumerate() {
-        for posted in [true, false] {
-            let (marked, changed) = notes::set_checkbox(text, asin, posted);
-            let after = shown(&marked);
-            assert_eq!(owned(&marked), owned(text), "marking {}", product);
-            assert_eq!(after[1 - product], before[1 - product], "marking {}", product);
-            if changed && before[product].is_object() {
-                assert_eq!(after[product]["posted"], posted, "marking {}", product);
-                assert_eq!(after[product]["reviewText"], before[product]["reviewText"], "marking {}", product);
-            }
-        }
-        if let Some(saved) = notes::update_review_block(text, asin, "Saved", "Other words.", None) {
-            let after = shown(&saved);
-            assert_eq!(after[1 - product], before[1 - product], "saving {}", product);
-            if before[product].is_object() {
-                assert_eq!(after[product]["reviewText"], "Other words.", "saving {}", product);
-                assert_eq!(after[product]["posted"], before[product]["posted"], "saving {}", product);
-            }
-            let gone: Vec<_> = owned(text).difference(&owned(&saved)).cloned().collect();
-            assert!(gone.iter().all(|w| w.ends_with(["-a", "-b"][product])), "saving {} lost {:?}", product, gone);
-        }
-    }
-
-    // A sync keeps every word, star, vote and tick with its product, or changes nothing.
-    if let Err(why) = store.process_payload(&mut order("7-9", Vault::items())) {
-        assert_eq!(store::read_text(file).unwrap(), text);
-        return Some(why);
-    }
-    let new = store::read_text(file).unwrap();
-    let lost: Vec<_> = owned(text).difference(&owned(&new)).cloned().collect();
-    assert!(lost.is_empty(), "a sync lost {:?}\n=>\n{}", lost, new);
-    let after = shown(&new);
-    for (product, item) in after.iter().enumerate() {
-        mine(product, &owned(&item.to_string()));
-        let was = &before[product];
-        if was.is_object() {
-            for value in ["rating", "helpfulVotes", "posted", "draftRating", "reviewTitle"] {
-                assert_eq!(item[value], was[value], "{} of product {}\n=>\n{}", value, product, new);
-            }
-            let kept = owned(was["reviewText"].as_str().unwrap());
-            assert!(owned(item["reviewText"].as_str().unwrap()).is_superset(&kept), "product {}\n=>\n{}", product, new);
-        }
-    }
-    let ticks = |text: &str| text.matches("- [x] Posted to Amazon?").count();
-    assert!(ticks(&new) >= ticks(text).min(1), "a tick is gone\n=>\n{}", new);
-    sync(store, order("7-9", Vault::items()));
-    assert_eq!(store::read_text(file).unwrap(), new, "the next sync changes nothing");
-    None
 }
 
 #[test]
-fn nothing_is_lost_or_changes_hands_in_a_damaged_note() {
-    let texts = [
-        "one-@ two-@",
-        "one-@\n---\ntwo-@",
-        "one-@\n\n### Pros-@\n\n- [ ] two-@\n- [x] three-@\nPosted to Amazon? No, four-@.\n\n#### Features\nfive-@",
-        "one-@\n![image](photo-@.jpg)\n\n---\n\n### two-@\nthree-@\n#### Features\nfour-@",
-    ];
-    let damages = damages();
-    // Every damage alone and a share of the pairs. All pairs take a minute: AOS_SHOW=<folder>
-    // tries them and writes there what was refused.
-    let show = std::env::var_os("AOS_SHOW");
-    let every = if show.is_some() { 1 } else { 9 };
-    let try_all = &|n: usize, words: &str| {
-        let t = TempDir::new(&format!("damaged{}", n));
-        let store = store_with(t.path(), json!({}));
-        sync(&store, order("7-9", Vault::items()));
-        let file = store.find_order_file("7-9").unwrap();
-        let whole = lines_of_a_note(words);
-        let (mut tried, mut refused, mut failed) = (0, Vec::new(), Vec::new());
-        for first in 0..damages.len() {
-            for second in first..damages.len() {
-                if first != second && !(first * 5 + second + n).is_multiple_of(every) {
-                    continue;
-                }
-                let once = damaged(&whole, &damages[first]);
-                let lines = if second == first { once } else { damaged(&once, &damages[second]) };
-                let mut text = lines.iter().map(|(_, line)| line.as_str()).collect::<Vec<_>>().join("\n") + "\n";
-                if (first + second) % 2 == 1 {
-                    text = text.replace('\n', "\r\n");
-                }
-                let what = format!("text {}, without \"{}\" and \"{}\"", n, damages[first], damages[second]);
-                tried += 1;
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| try_note(&store, &file, &text, words))) {
-                    Ok(None) => {}
-                    Ok(Some(why)) => refused.push(format!("{}: {}", what, why)),
-                    Err(e) => failed.push(format!("{}: {}\n{}", what, e.downcast_ref::<String>().map_or("?", |s| s), text)),
-                }
+fn two_sections_that_claim_one_product_are_nobodys() {
+    let v = Vault::written("claims");
+    v.edit(|t| t.replacen(&format!("create-review?asin={A}"), &format!("create-review?asin={B}"), 1));
+    let before = v.text();
+    for asin in [A, B] {
+        assert_eq!(v.form(asin), None);
+        assert_ne!(v.save(asin, "Mine", "Other words.", 1), 200);
+        assert_ne!(v.mark(asin, true), 200);
+        assert_ne!(v.site.post("/api/regenerate-review", json!({ "asin": asin, "orderId": "7-1", "rating": 2 })), 200);
+        assert_eq!(v.text(), before);
+    }
+    assert_ne!(v.sync(), 200);
+    assert_eq!(v.text(), before);
+}
+
+#[test]
+fn what_speaks_for_two_products_or_twice_for_one_is_nobodys() {
+    let link = |asin: &str| format!("create-review?asin={asin})");
+    let swapped = |t: String| t.replacen(&link(A), "@", 1).replacen(&link(B), &link(A), 1).replacen('@', &link(B), 1);
+    for what in ["the links changed places", "the links and not the pictures", "a second checkbox"] {
+        let v = Vault::written("claims-two");
+        v.edit(|t| match what {
+            "a second checkbox" => t.replacen("- [x] Posted", "- [ ] Posted to Amazon?\n- [x] Posted", 1),
+            "the links changed places" => swapped(t.into()),
+            _ => swapped(with_pictures(t)),
+        });
+        let before = v.text();
+        let unclear = if what == "a second checkbox" { vec![A] } else { vec![A, B] };
+        for asin in unclear {
+            assert_eq!(v.form(asin), None, "{}", what);
+            assert_ne!(v.save(asin, "Mine", "Other words.", 1), 200, "{}", what);
+        }
+        assert_eq!((v.sync(), v.text()), (500, before), "{}", what);
+    }
+}
+
+#[test]
+fn a_review_above_the_first_product_is_not_lost() {
+    let v = Vault::written("above");
+    // The first product from its heading down to its link.
+    v.edit(|t| format!("{}{}", &t[..t.find("### Lamp").unwrap()], &t[t.find("**Rating:** 3").unwrap()..]));
+    let before = v.text();
+    v.refuses(v.sync_items(&[("Lamp", A), ("Bulb", B)]), &before, "Rating:** 3");
+}
+
+#[test]
+fn a_product_that_lost_its_top_keeps_its_review() {
+    // What the words end with, and from where to where the note is deleted.
+    let link = |asin: &str| format!("create-review?asin={asin})\n");
+    let (first, second) = (link(A), link(B));
+    let features = "#### Features\n- soft\n";
+    for (typed, from, to) in [
+        ("![image](mine.jpg)", "![image](", first.as_str()),
+        ("#### Features\nfine", "![image](", &first),
+        ("### My own words.", "- [x] Posted", features),
+        ("### My own words.", "---\n\n### Bulb", features),
+        ("### My own words.", "- [x] Posted", &second),
+        ("More words.", "- [x] Posted", notes::REVIEW_HEADER),
+        ("More words.", "### Lamp", "**Rating:** 3\n"),
+        ("More words.", "**Rating:** 3", notes::REVIEW_HEADER),
+        ("More words.", "---\n\n### Bulb", notes::REVIEW_HEADER),
+    ] {
+        let v = Vault::new("lost-top");
+        assert_eq!((v.save(A, "First", "Words one.", 3), v.save(B, "Second", "Words two.", 5), v.mark(A, true)), (200, 200, 200));
+        v.edit(|t| {
+            let t = t.replacen("Words one.", &format!("Words one.\n{}", typed), 1).replace("- feature", "- soft");
+            let t = t.replacen(&format!("{}\n[", notes::REVIEW_HEADER), &format!("{}\nTyped here.\n[", notes::REVIEW_HEADER), 2);
+            let start = t.rfind(from).filter(|_| from.starts_with("---")).or(t.find(from)).unwrap();
+            let end = if to.starts_with("####") { t.rfind(to) } else { t.find(to) }.unwrap() + to.len();
+            format!("{}{}", &t[..start], &t[end..])
+        });
+        let before = v.text();
+        for asin in [A, B] {
+            let shown = v.item(asin)["reviewText"].as_str().unwrap_or("").to_string();
+            assert!(!shown.contains(if asin == A { "two" } else { "one" }), "{} shows {:?} of\n{}", asin, shown, before);
+        }
+        let (status, why) = v.sync_items(&[("Lamp", A), ("Bulb", B)]);
+        assert_eq!((status, v.text()), (500, before), "{} to {}", from, to);
+        assert!(why.contains("was not changed, because"), "{}", why);
+    }
+}
+
+#[test]
+fn what_the_app_can_write_again_may_be_gone() {
+    // A line between two products.
+    let v = Vault::written("line-gone");
+    assert_eq!(v.sync(), 200);
+    let tidy = v.text();
+    let rule = tidy.find("---\n\n### Bulb").unwrap();
+    let without_rule = format!("{}{}", &tidy[..rule], &tidy[rule + 4..]);
+    for write in [&|| v.sync(), &|| v.save(B, "Second", "Words two.", 5), &|| v.mark(A, true)] as [&dyn Fn() -> u16; 3] {
+        v.write(&without_rule);
+        assert_eq!(write(), 200);
+        assert_eq!((v.sync(), v.text()), (200, tidy.clone()));
+    }
+    // Any part of a note without a word of the owner's.
+    let v = Vault::new("blank-parts");
+    let tidy = v.text();
+    let pictured = with_pictures(&tidy);
+    let lines: Vec<&str> = pictured.split_inclusive('\n').collect();
+    let from = lines.iter().position(|line| line.starts_with("### Lamp")).unwrap();
+    for start in (from..lines.len()).step_by(3) {
+        for end in (start + 1..lines.len()).step_by(4) {
+            v.write(&[&lines[..start], &lines[end..]].concat().concat());
+            assert_eq!(v.sync(), 200, "without {:?}", &lines[start..end]);
+            // The name of a product that is left alone stays below the one before, as a typed line would.
+            let left_alone = "- [ ] Posted to Amazon?\n\n---\n\n### Bulb\n\n---\n\n### Bulb";
+            let written = v.text().replacen(left_alone, "- [ ] Posted to Amazon?\n\n---\n\n### Bulb", 1);
+            assert_eq!(written, tidy, "without {:?}", &lines[start..end]);
+        }
+    }
+}
+
+#[test]
+fn the_check_before_writing_names_what_would_be_lost() {
+    let v = Vault::written("check");
+    v.edit(|t| {
+        t.replacen("rating: ", "mine: \"yes\"\nhelpful_votes: [7, 0]\ntone: [\"casual\", \"\"]\nrating: ", 1)
+            .replacen("\nbrand:", "\n  under: 5\nbrand:", 1)
+            .replacen("- feature", "- my feature", 1)
+            .replacen("- [x] Posted to Amazon?", "- [x] Posted to Amazon? on Monday", 1)
+            .replacen("**Status:**", "Call the seller.\n**Status:**", 1)
+    });
+    let old = v.text();
+    let check = |new: &str, meant: &[Meant]| crate::owned::check(&old, new, meant);
+    assert_eq!(check(&old, &[]), Ok(()));
+    for (line, without) in [
+        ("mine: \"yes\"", ""),
+        ("  under: 5\n", ""),
+        ("helpful_votes: [7, 0]", "helpful_votes: [0, 0]"),
+        ("tone: [\"casual\", \"\"]", ""),
+        ("Call the seller.", ""),
+        ("- my feature", "- feature"),
+        ("**Rating:** 3", "**Rating:** 4"),
+        ("Words one.", "Words."),
+        ("Posted to Amazon? on Monday", "Posted to Amazon?"),
+        ("- [x] Posted to Amazon?", "- [ ] Posted to Amazon?"),
+    ] {
+        let why = check(&old.replacen(line, without, 1), &[]).unwrap_err();
+        let named = line.trim().trim_start_matches("- [x] ").trim_start_matches("Posted to Amazon? o").split([':', '[']).next().unwrap();
+        assert!(why.contains(named), "{} is gone: {}", line, why);
+    }
+    // Nothing may appear with a product either, and a review that is written must be found again.
+    let ticked = old.replacen("- [ ] Posted", "- [x] Posted", 1);
+    assert!(check(&ticked, &[]).unwrap_err().contains(B));
+    assert_eq!(check(&ticked, &[Meant::new(B, &[What::Posted])]), Ok(()));
+    let review = |text: &str| Meant::review(B, "Second", text, None);
+    assert_eq!(check(&old, &[review("Words two.")]), Ok(()));
+    assert!(check(&old, &[review("Words three.")]).unwrap_err().contains(B));
+}
+
+#[test]
+fn a_line_typed_outside_the_products_is_named() {
+    for above in ["**Status:**", "## 📦 Items", "### Bulb", "the end"] {
+        let v = Vault::written("outside");
+        v.edit(|t| {
+            t.replacen(above, &format!("Call the seller.\n{}", above), 1) + if above == "the end" { "Call the seller." } else { "" }
+        });
+        assert_eq!(v.save(B, "Mine", "Other words.", 1), 200);
+        let before = v.text();
+        v.refuses(v.sync_items(&[("Lamp", A), ("Bulb", B)]), &before, "\"Call the seller.\"");
+    }
+}
+
+#[test]
+fn a_review_saved_without_its_checkbox_gets_one() {
+    let v = Vault::written("box-gone");
+    let tidy = v.text().replacen("- [x]", "- [ ]", 1);
+    v.write(&without(&tidy, r"- \[ \] Posted"));
+    assert_eq!((v.save(A, "First", "Words one.", 3), v.save(B, "Second", "Words two.", 5)), (200, 200));
+    // With a blank line above the `---`: right below a text it makes that a heading.
+    assert_eq!(v.text().matches("- [ ] Posted to Amazon?\n\n---").count(), 2, "{}", v.text());
+    assert_eq!((v.sync(), v.text()), (200, tidy));
+}
+
+#[test]
+fn a_gift_card_with_another_name_keeps_its_review() {
+    let v = Vault::new("card-renamed");
+    assert_eq!(v.sync_items(&[("Gift Card", ""), ("Lamp", A)]).0, 200);
+    v.edit(|t| t.replacen(notes::PLACEHOLDER, "**Rating:** 3\n**Review:** Words of the card.", 1));
+    let before = v.text();
+    assert_eq!(v.sync_items(&[("eGift Card", ""), ("Lamp", A)]).0, 200);
+    assert_eq!(v.text(), before.replace("### Gift Card", "### eGift Card"));
+}
+
+#[test]
+fn a_product_without_an_end_is_not_written_to() {
+    let link = |t: &str| format!("{}\n", t.lines().find(|line| line.starts_with("[✍")).unwrap());
+    let header = format!("{}\n", notes::REVIEW_HEADER);
+    for what in ["the end of one and the top of the next gone", "the link above the heading"] {
+        let v = Vault::written("no-end");
+        v.edit(|t| match what {
+            "the link above the heading" => t.replacen(&format!("{}{}", header, link(t)), &format!("{}{}", link(t), header), 1),
+            _ => {
+                let (end, features) = (t.find("- [x] Posted").unwrap(), t.rfind("#### Features\n").unwrap() + 14);
+                format!("{}{}", &t[..end], &t[features..])
+            }
+        });
+        let before = v.text();
+        assert_eq!((v.save(A, "Mine", "Other words.", 1), v.mark(A, true), v.form(A)), (404, 404, None), "{}", what);
+        assert_eq!((v.sync(), v.text()), (500, before), "{}", what);
+    }
+}
+
+#[test]
+fn a_part_of_a_product_among_the_lines_of_the_order_is_nobodys() {
+    for part in [notes::REVIEW_HEADER, "[✍"] {
+        let v = Vault::written("moved-up");
+        v.edit(|t| {
+            let line = t.lines().find(|line| line.starts_with(part)).unwrap();
+            t.replacen(&format!("{}\n", line), "", 1).replacen("**Total:**", &format!("{}\n**Total:**", line), 1)
+        });
+        let before = v.text();
+        assert_eq!(v.form(A), None, "{}", part);
+        assert_eq!((v.save(A, "Mine", "Other words.", 1), v.mark(A, false)), (404, 404), "{}", part);
+        assert_eq!((v.sync(), v.text()), (500, before), "{}", part);
+    }
+}
+
+#[test]
+fn a_product_without_its_heading_and_link_is_not_part_of_the_one_above() {
+    // What is left between the link of the first product and the words of the second one.
+    for left in ["![image]()\n\n", "#### Features\n", "**Title:** First\n"] {
+        let v = Vault::written("one-above");
+        v.edit(|t| {
+            let (above, below) = (t.find("**Rating:** 3").unwrap(), t.find("**Title:** Second").unwrap());
+            format!("{}{}{}", &t[..above], left, &t[below..])
+        });
+        let before = v.text();
+        assert_eq!(v.form(A), None, "{}", left);
+        assert_eq!((v.sync(), v.text()), (500, before), "{}", left);
+    }
+    // The same above the link of the second one.
+    let v = Vault::written("one-below");
+    v.edit(|t| {
+        let t = t.replacen(&format!("{}\n", t.lines().find(|line| line.contains(A) && line.starts_with('[')).unwrap()), "", 1);
+        let (box_of_a, header) = (t.find("- [x] Posted").unwrap(), t.rfind(notes::REVIEW_HEADER).unwrap());
+        format!("{}{}", &t[..box_of_a], &t[header..]).replacen(&format!("{}\n", notes::REVIEW_HEADER), "", 1)
+    });
+    let before = v.text();
+    assert_eq!((v.sync(), v.text()), (500, before));
+}
+
+#[test]
+fn a_review_without_its_link_is_not_given_to_a_product_that_is_gone() {
+    // The heading and the link of the first product are gone, and the link of the second one is
+    // at the end of the note. The review stands in the first of two places then.
+    let v = Vault::new("link-at-the-end");
+    assert_eq!(v.save(B, "Second", "Words two.", 5), 200);
+    v.edit(|t| {
+        let links: Vec<String> = t.lines().filter(|line| line.starts_with("[✍")).map(|line| format!("{}\n", line)).collect();
+        let without_first = t.replacen(&format!("{}\n{}", notes::REVIEW_HEADER, links[0]), "", 1);
+        without_first.replacen(&links[1], "", 1) + &links[1]
+    });
+    let before = v.text();
+    assert_eq!((v.form(A), v.save(A, "First", "Words one.", 3)), (None, 404), "{}", before);
+    assert_eq!((v.sync(), v.text()), (500, before));
+}
+
+#[test]
+fn a_picture_that_somebody_put_there_stays() {
+    let v = Vault::written("own-picture");
+    v.edit(|t| t.replacen("![image]()", "![image](../../assets/mine.jpg)", 1));
+    assert_eq!((v.save(A, "Mine", "Other words.", 1), v.mark(A, false)), (200, 200));
+    let before = v.text();
+    assert!(before.contains("mine.jpg"));
+    v.refuses(v.sync_items(&[("Lamp", A), ("Bulb", B)]), &before, "mine.jpg");
+    // The app's own is written anew.
+    v.edit(|t| t.replacen("mine.jpg", &format!("{A}.png"), 1));
+    assert_eq!(v.sync(), 200);
+    // And so is one of another name that the order brings, as the first versions wrote it.
+    let mut item = widget(A);
+    item["image"] = json!("assets/x.jpg");
+    let note = notes::build_note(&order("7-1", json!([item])), &[], 0, "amazon.com");
+    assert!(note.contains("\n![image](assets/x.jpg)\n"), "{}", note);
+    v.write(&note);
+    assert_eq!(v.site.post("/api/sync", order("7-1", json!([item]))), 200);
+    assert!(v.text().contains("\n![image](../../assets/x.jpg)\n"), "{}", v.text());
+}
+
+#[test]
+fn stars_and_votes_of_a_product_that_is_no_longer_listed_stay() {
+    let v = Vault::new("unlisted-stars");
+    let tidy = v.text();
+    for (list, reason) in [("rating: [2, 4]", "rating: 2"), ("rating: [\"\", 4]\nhelpful_votes: [3, 9]", "helpful_votes: 3")] {
+        v.write(&js::replace_str(js::re("^rating: .*$", "m"), &tidy, false, list));
+        let before = v.text();
+        v.refuses(v.sync_items(&[("Bulb", B)]), &before, reason);
+    }
+    // A template with another title is no longer the app's.
+    let (title, words) = notes::FALLBACK_REVIEWS[3];
+    for (stars, title, answer) in [("", title, 200), ("", "Mine", 500), ("**Rating:** 4\n", title, 200), ("**Rating:** 2\n", title, 500)] {
+        v.write(&tidy.replacen(notes::PLACEHOLDER, &format!("{}**Title:** {}\n**Review:** {}", stars, title, words), 1));
+        assert_eq!(v.sync_items(&[("Bulb", B)]).0, answer, "{}{}", stars, title);
+    }
+}
+
+#[test]
+fn properties_are_read_however_they_are_written() {
+    let v = Vault::new("yaml");
+    let tidy = v.text();
+    for list in [
+        "rating: [2, 4]\nhelpful_votes: [3, 9]",
+        "\"rating\": [2, 4]\n'helpful_votes': [3, 9]",
+        "rating:\n  -\n    2\n  - 4\nhelpful_votes:\n  - 3\n  -\n    9",
+        "rating:\n  -\n    \"2\"\n  - # none\n    4\nhelpful_votes:\n- 3\n-\n  9",
+    ] {
+        for open in ["---\n", "--- \n", "---\t\r\n"] {
+            let text = js::replace_str(js::re("^rating: .*$", "m"), &tidy, false, list);
+            v.write(&text.replacen("---\n", open, 1));
+            for _ in 0..2 {
+                let (a, b) = (v.item(A), v.item(B));
+                assert_eq!((&a["rating"], &b["rating"]), (&json!("2"), &json!("4")), "{}", v.text());
+                assert_eq!((&a["helpfulVotes"], &b["helpfulVotes"]), (&json!(3), &json!(9)), "{}", v.text());
+                assert_eq!(v.sync(), 200);
             }
         }
-        (tried, refused, failed)
-    };
-    let (mut tried, mut refused, mut failed) = (0, Vec::new(), Vec::new());
-    std::thread::scope(|s| {
-        let all: Vec<_> = texts.iter().enumerate().map(|(n, words)| s.spawn(move || try_all(n, words))).collect();
-        for part in all {
-            let (t, r, f) = part.join().unwrap();
-            tried += t;
-            refused.extend(r);
-            failed.extend(f);
-        }
-    });
-    if let Some(dir) = show {
-        std::fs::write(Path::new(&dir).join("refused.txt"), refused.join("\n")).unwrap();
-        std::fs::write(Path::new(&dir).join("failed.txt"), failed.join("\n=====\n")).unwrap();
     }
-    assert!(failed.is_empty(), "{} of {} notes, the first {}", failed.len(), tried, failed[0]);
-    assert!(refused.len() * 2 < tried, "{} of {} notes were not synced:\n{}", refused.len(), tried, refused.join("\n"));
+    for list in [
+        "rating:\n  - >-\n    2\n  - 4",
+        "rating:\n  - |\n    2\n  - 4",
+        "rating: >\n  2",
+        "rating:\n  - &a 2\n  - *a",
+        "rating:\n  - - 2\n  - 4",
+        "rating:\n  - 2\n  -\n    - 4",
+        "rating:\n  stars: 2\n  more: 4",
+        "rating: [2, 4] [5]",
+        "rating: [2, [4]]",
+        "rating: [2, 4\nmood: good",
+    ] {
+        v.write(&js::replace_str(js::re("^rating: .*$", "m"), &tidy, false, list));
+        let before = v.text();
+        v.refuses(v.sync_items(&[("Lamp", A), ("Bulb", B)]), &before, "rating");
+    }
+}
+
+#[test]
+fn a_comment_behind_a_list_stays_one() {
+    let v = Vault::new("comments");
+    let tidy = v.text();
+    for votes in
+        ["helpful_votes:\n  - 3\n  - 9 # from Amazon", "helpful_votes: # from Amazon\n  - 3\n  - 9", "helpful_votes: [3, 9] # from Amazon"]
+    {
+        v.write(&js::replace_str(js::re("^rating: .*$", "m"), &tidy, false, votes));
+        assert_eq!(v.site.post("/api/review-check-result", json!({ "asin": B, "reviewed": false, "helpful_votes": 12 })), 200);
+        assert_eq!((&v.item(A)["helpfulVotes"], &v.item(B)["helpfulVotes"]), (&json!(3), &json!(12)), "{}", v.text());
+        assert!(v.text().contains("\nhelpful_votes: [\"3\", \"12\"] # from Amazon\n"), "{}", v.text());
+        assert_eq!(v.sync(), 200);
+        assert!(v.text().contains("\nhelpful_votes: [3, 12] # from Amazon\n"), "{}", v.text());
+    }
+}
+
+#[test]
+fn properties_of_the_owner_stay() {
+    let v = Vault::new("own-properties");
+    let own = "tags:\n  - gift\n  - \"for: me\"\n# a comment\nmood: |\n  good\n\n  so far\n---note: \"hello\"";
+    v.edit(|t| t.replacen("\nbrand: ", &format!("\n{}\nbrand: ", own), 1));
+    for _ in 0..2 {
+        assert_eq!(v.sync(), 200);
+        for line in own.lines() {
+            assert!(v.text().split("\n# Order").next().unwrap().contains(line), "{}: {}", line, v.text());
+        }
+        assert_eq!((&v.item(A)["brand"], &v.item(B)["price"]), (&json!("Acme"), &json!("$9.99")), "{}", v.text());
+    }
+}
+
+#[test]
+fn an_untouched_note_with_gift_cards_is_synced_again() {
+    let review = "**Rating:** 4\n**Title:** Mine\n**Review:** Words one.";
+    let v = Vault::new("cards");
+    for items in
+        [vec![("Gift Card", "")], vec![("Gift Card", ""), ("Gift Card", "")], vec![("Lamp", A), ("Gift Card", ""), ("Gift Card", "")]]
+    {
+        for (n, _) in items.iter().enumerate() {
+            // As main writes it.
+            let extras: Vec<_> = (0..items.len())
+                .map(|i| notes::ItemExtra { review: (i == n).then(|| review.into()), posted: i == n, ..Default::default() })
+                .collect();
+            let payload = json!(items
+                .iter()
+                .map(|(name, asin)| {
+                    let mut item = widget(asin);
+                    item["name"] = json!(name);
+                    if asin.is_empty() {
+                        item["asin"] = Value::Null;
+                    }
+                    item
+                })
+                .collect::<Vec<_>>());
+            let note = notes::build_note(&order("7-1", payload), &extras, 2, "amazon.com");
+            v.write(&note);
+            assert_eq!(v.sync_items(&items), (200, String::new()), "{}", note);
+            assert_eq!(v.text(), note);
+        }
+        // Stars and votes typed into the properties, without a review.
+        let blank = items.iter().map(|_| "\"\"").collect::<Vec<_>>().join(", ");
+        let typed = (0..items.len()).map(|n| format!("\"{}\"", n + 2)).collect::<Vec<_>>().join(", ");
+        let note = v.text().replace(review, notes::PLACEHOLDER).replace("- [x]", "- [ ]").replace("true", "false");
+        v.write(&note.replacen(&format!("rating: [{}]", blank), &format!("rating: [{typed}]\nhelpful_votes: [{typed}]"), 1));
+        assert_eq!(v.sync_items(&items).0, 200);
+        assert!(v.text().contains(&format!("rating: [{typed}]\nhelpful_votes: [{}]\n", typed.replace('"', ""))), "{}", v.text());
+        assert_eq!(v.sync_items(&[("Lamp", A)]).0, 500, "the stars of the gift cards would be gone");
+        v.write(&note);
+    }
+}
+
+#[test]
+fn a_gift_card_and_a_product_never_get_each_others_words() {
+    let v = Vault::new("cards-and-lamp");
+    let items = [("Gift Card", ""), ("Gift Card", ""), ("Lamp", A)];
+    assert_eq!(v.sync_items(&items).0, 200);
+    assert_eq!(v.save(A, "Mine", "Words of the lamp.", 5), 200);
+    v.edit(|t| t.replacen(notes::PLACEHOLDER, "**Rating:** 3\n**Review:** Words of the card.", 1));
+    let tidy = v.text();
+    assert_eq!((v.sync_items(&items).0, v.text()), (200, tidy.clone()));
+    let line = |start: &str| tidy.lines().find(|line| line.starts_with(start) && !line.contains("asin=null")).unwrap();
+    let (card, lamp) = (tidy.find("### Gift Card").unwrap(), line("[✍"));
+    let second = card + 1 + tidy[card + 1..].find("### Gift Card").unwrap();
+    let null = lamp.replace(A, "null");
+    let swapped = |a: &str, b: &str| tidy.replacen(a, "@", 1).replacen(b, a, 1).replacen('@', b, 1);
+    for (what, edited) in [
+        ("a card without its name", tidy.replacen("### Gift Card\n", "", 1)),
+        ("a card below the lamp", format!("{}{}\n{}", &tidy[..card], &tidy[second..], &tidy[card..second])),
+        ("the link of the lamp above that of a card", swapped(notes::REVIEW_HEADER, lamp)),
+        ("the links of both", swapped(&null, lamp)),
+    ] {
+        v.write(&edited);
+        assert!(!format!("{:?}", v.form(A)).contains("card"), "{} is shown with the lamp", what);
+        v.save(A, "Other", "Other words.", 1);
+        assert!(v.text().contains("Words of the card."), "{}", what);
+        v.write(&edited);
+        assert_eq!((v.sync_items(&items).0, v.text()), (500, edited), "{}", what);
+    }
+}
+
+#[test]
+fn the_link_counts_and_not_the_name() {
+    let v = Vault::written("renamed");
+    v.edit(|t| t.replacen("### Bulb", "### Lamp v2", 1));
+    let (a, b) = (v.item(A), v.item(B));
+    assert_eq!(v.sync_items(&[("Lamp v2", A), ("Lamp", B)]), (200, String::new()));
+    for (asin, name, was) in [(A, "Lamp v2", a), (B, "Lamp", b)] {
+        let item = v.item(asin);
+        assert_eq!((&item["name"], &item["reviewText"], &item["posted"]), (&json!(name), &was["reviewText"], &was["posted"]));
+    }
+}
+
+#[test]
+fn a_review_check_is_saved_whole_or_not_at_all() {
+    let v = Vault::written("whole-check");
+    v.edit(|t| js::replace_str(js::re("^rating: .*$", "m"), t, false, "rating: [\"3\", \"5\"]\nhelpful_votes: [3]"));
+    let before = v.text();
+    let state = || v.site.app.headless.state();
+    let checked = state().vote_timestamps;
+    let result = json!({ "asin": B, "reviewed": true, "title": "On Amazon", "text": "Posted words.", "rating": 2, "helpful_votes": 9 });
+    v.refuses(v.answer("/api/review-check-result", result), &before, "helpful_votes");
+    assert_eq!(state().vote_timestamps, checked);
+}
+
+#[test]
+fn a_saved_review_can_be_read_saved_and_synced_again() {
+    let link = format!("Better than https://www.amazon.com/review/create-review?asin={A}\nReally.");
+    for text in [
+        "Works great.\n- [x] Posted to Amazon?\n**Title:** Extra note",
+        "Works great.\nPosted to Amazon?\nYes.",
+        link.as_str(),
+        "[✍️ Leave a Review on Amazon](https://www.amazon.com/review/create-review?asin=B0UNTIDY0A)",
+        "Great\n###",
+        "Great\n### \nMore.",
+        "![image](../../assets/B0UNTIDY0A.jpg)\n#### Features\n- none",
+        "#### 📝 My Review\nWords.",
+        "**Review:** Twice.\n**Rating:** 1",
+        "---\n---",
+    ] {
+        let v = Vault::written("read-back");
+        let (status, why) =
+            v.answer("/api/save-review", json!({ "asin": B, "orderId": "7-1", "title": "Mine", "text": text, "rating": 4 }));
+        assert_eq!((status, why.as_str()), (200, ""), "{}", text);
+        for _ in 0..2 {
+            let b = v.item(B);
+            assert_eq!((&b["reviewTitle"], &b["unclear"], &b["draftRating"]), (&json!("Mine"), &Value::Null, &json!("4")), "{}", v.text());
+            assert_eq!(b["reviewText"], notes::safe_review_text(text));
+            assert_eq!(v.item(A)["reviewText"], "Words one.");
+            assert_eq!(v.sync(), 200, "{}", v.text());
+        }
+        assert_eq!((v.mark(B, true), v.save(B, "Mine", "Other words.", 2)), (200, 200), "{}", v.text());
+    }
+    // A line of `###` starts another product, also when nothing follows it.
+    assert_eq!(notes::safe_review_text("### \nGreat\n###"), "#### \nGreat\n####");
+}
+
+#[test]
+fn a_question_above_the_link_stays() {
+    let v = Vault::written("question");
+    v.edit(|t| t.replacen(notes::REVIEW_HEADER, &format!("{}\nPosted to Amazon?", notes::REVIEW_HEADER), 1));
+    for _ in 0..2 {
+        assert_eq!(v.text().matches("Posted to Amazon?").count(), 3, "{}", v.text());
+        assert_eq!((&v.item(A)["posted"], &v.item(A)["reviewText"]), (&json!(true), &json!("Words one.")));
+        assert_eq!(v.sync(), 200);
+    }
+}
+
+#[test]
+fn four_of_ten_is_not_four_stars() {
+    for typed in ["4/10", "4 / 10", "4 /10", "4 out of 10"] {
+        assert_eq!(notes::written_rating(&format!("**Rating:** {}", typed)), None, "{}", typed);
+        assert_eq!(notes::rating_line(&format!("**Rating:** {}", typed)).unwrap(), format!("**Rating:** {}", typed));
+    }
+    for typed in ["4/5", "4 / 5", "4 / 5 stars"] {
+        assert_eq!(notes::written_rating(&format!("**Rating:** {}", typed)), Some(4.0), "{}", typed);
+    }
+}
+
+#[test]
+fn a_product_number_is_compared_as_a_whole() {
+    let (short, long) = ("B0ABC12", "B0ABC12345");
+    for (first, second) in [(short, long), (long, short)] {
+        let v = Vault::new("whole-number");
+        v.write(&v.text().replace(A, first).replace(B, second));
+        assert_eq!(v.save(second, "Second", "Words two.", 5), 200);
+        v.edit(without_first_product);
+        let before = v.text();
+        assert_eq!((v.form(first), v.save(first, "First", "Words one.", 3), v.mark(first, true)), (None, 404, 404));
+        assert_eq!(v.text(), before);
+        assert_eq!(v.sync_items(&[("Lamp", first), ("Bulb", second)]).0, 200);
+        assert_eq!((&v.item(first)["reviewText"], &v.item(second)["reviewText"]), (&json!(""), &json!("Words two.")), "{}", v.text());
+    }
+}
+
+#[test]
+fn undefined_and_null_are_no_product_numbers() {
+    let v = Vault::new("no-number");
+    let items = [("Gift Card", ""), ("Bulb", B)];
+    for (listed, linked) in [("", "null"), ("", "undefined"), ("null", "null"), ("undefined", "undefined"), ("null", "")] {
+        let payload = json!([{ "asin": "", "name": "Gift Card" }, { "asin": B, "name": "Bulb" }]);
+        let review =
+            notes::ItemExtra { review: Some("**Title:** Mine\n**Review:** Words one.".into()), posted: true, ..Default::default() };
+        let note = notes::build_note(&order("7-1", payload), &[review], 2, "amazon.com");
+        let note = note.replacen("asin: [\"\"", &format!("asin: [\"{}\"", listed), 1).replacen("asin=)", &format!("asin={})", linked), 1);
+        v.write(&note);
+        assert!(v.save(listed, "T", "Other words.", 1) >= 400 && v.mark(linked, false) >= 400);
+        assert_eq!(v.text(), note);
+        assert_eq!(v.sync_items(&items), (200, String::new()), "{}", note);
+        assert!(v.text().contains(&format!("\nasin: [\"\", \"{}\"]\n", B)), "{}", v.text());
+        assert!(v.text().contains("**Review:** Words one.\n- [x] Posted"), "{}", v.text());
+    }
+}
+
+#[test]
+fn lists_of_older_versions_without_the_empty_number_are_read() {
+    let v = Vault::new("short-lists");
+    let items = [("Gift Card", ""), ("Bulb", B)];
+    let payload = json!([{ "asin": null, "name": "Gift Card" }, { "asin": B, "name": "Bulb" }]);
+    let note = notes::build_note(&order("7-1", payload), &[], 2, "amazon.com");
+    v.write(&js::replace_str(
+        js::re("^rating: .*$", "m"),
+        &note,
+        false,
+        "rating: [\"\", \"\"]\nhelpful_votes: [\"9\"]\ntone: [\"concise\"]",
+    ));
+    for _ in 0..2 {
+        assert_eq!(v.sync_items(&items), (200, String::new()));
+        assert!(v.text().contains("\nhelpful_votes: [0, 9]\ntone: [\"\", \"concise\"]\n"), "{}", v.text());
+    }
+    // One that fits neither way is nobody's.
+    v.edit(|t| t.replacen("helpful_votes: [0, 9]", "helpful_votes: [1, 2, 9]", 1));
+    let before = v.text();
+    v.refuses(v.sync_items(&items), &before, "helpful_votes");
+}
+
+#[test]
+fn one_checkbox_is_cleared_and_the_others_stay() {
+    let v = Vault::written("untick");
+    v.edit(|t| t.replacen("Words one.", "Words one.\n- [x] typed", 1));
+    assert_eq!(v.mark(B, true), 200);
+    assert_eq!(v.mark(A, false), 200);
+    assert_eq!((&v.item(A)["posted"], &v.item(B)["posted"]), (&json!(false), &json!(true)));
+    assert!(v.text().contains("\n- [x] typed\n- [ ] Posted to Amazon?\n"), "{}", v.text());
+}
+
+#[test]
+fn the_status_of_an_order_is_the_one_in_its_properties() {
+    let v = Vault::written("status");
+    assert_eq!(v.mark(B, true), 200);
+    let complete = || v.site.get("/api/check?order_id=7-1")["complete"].clone();
+    assert_eq!(complete(), true);
+    v.edit(|t| without(t, "status: ").replacen("Words one.", "Words one.\nstatus: \"Arriving Monday\"", 1));
+    assert_eq!(complete(), true);
+    v.edit(|t| t.replacen("\nship_to:", "\nstatus: \"Arriving Monday\"\nship_to:", 1));
+    assert_eq!(complete(), false);
+}
+
+#[test]
+fn features_that_look_like_parts_of_a_note_do_no_harm() {
+    let v = Vault::new("features");
+    let features = "Soft\n### Care\n#### Features\n![image](x)\n![image]()\n---\n- wash\n#### \u{1f4dd} My Review";
+    let mut items = Vault::items();
+    items[0]["features"] = json!(features);
+    // As every version up to 3.2.0 wrote them, unless that ends the product.
+    let old = "Soft\n### Care\n#### Features\n![image](x)\n---\n- wash";
+    let written = notes::build_note(&order("7-1", items.clone()), &[], 2, "amazon.com");
+    let start = written.find("Soft\n").unwrap();
+    let end = start + written[start..].find("\n\n").unwrap();
+    for note in [written.clone(), format!("{}{}{}", &written[..start], old, &written[end..])] {
+        v.write(&note);
+        for _ in 0..2 {
+            assert_eq!(v.answer("/api/sync", order("7-1", items.clone())), (200, String::new()), "{}", note);
+            let (a, b) = (v.item(A), v.item(B));
+            assert_eq!(
+                (&a["name"], &a["unclear"], &b["name"], &b["unclear"]),
+                (&json!("Lamp"), &Value::Null, &json!("Bulb"), &Value::Null),
+                "{}",
+                v.text()
+            );
+        }
+        assert_eq!((v.save(A, "Mine", "Words one.", 3), v.mark(A, true)), (200, 200), "{}", v.text());
+        assert_eq!(v.site.post("/api/regenerate-review", json!({ "asin": A, "orderId": "7-1", "rating": 2 })), 200);
+        assert_eq!(v.answer("/api/sync", order("7-1", items.clone())), (200, String::new()), "{}", v.text());
+        for line in old.lines() {
+            assert!(v.text().contains(line), "{}: {}", line, v.text());
+        }
+    }
+}
+
+#[test]
+fn features_typed_into_a_note_stay() {
+    let v = Vault::written("own-features");
+    v.edit(|t| t.replacen("#### Features\n", "#### Features\n- mine\n", 1));
+    for _ in 0..2 {
+        assert_eq!(v.sync(), 200);
+        assert_eq!(v.text().matches("- mine\n").count(), 1, "{}", v.text());
+    }
+    // An import knows only two. The product page has the others.
+    v.edit(|t| {
+        js::replace_str(js::re(r"^#### Features\n[^#]*", "m"), t, false, &format!("#### Features\n{}\n\n", notes::imported_features(2)))
+    });
+    assert_eq!(v.sync(), 200);
+    assert!(!v.text().contains("- Quantity: 2"), "{}", v.text());
+}
+
+#[test]
+fn a_note_that_stays_as_it_is_costs_no_draft_and_no_picture() {
+    let t = TempDir::new("no-draft");
+    let mock = Mock::new(|_, _, _| draft_reply("T", "Good."));
+    let store = drafting_store(t.path(), &mock);
+    let both = |picture: &str| {
+        let mut items = [widget(A), widget(B)];
+        items[1]["image"] = json!(picture);
+        order("7-3", json!(items))
+    };
+    store.create_or_update_order(&mut both(""), false).unwrap();
+    let file = store.find_order_file("7-3").unwrap();
+    let edited = store::read_text(&file).unwrap().replacen("**Status:**", "Call the seller.\n**Status:**", 1);
+    store.overwrite(&file, &edited).unwrap();
+    let picture = format!("{}/lamp.jpg", mock.url);
+    assert!(store.create_or_update_order(&mut both(&picture), true).unwrap_err().contains("Call the seller."));
+    assert_eq!((mock.count(), store::read_text(&file).unwrap()), (0, edited.clone()));
+    // The line was all that was in the way.
+    store.overwrite(&file, &edited.replacen("Call the seller.\n", "", 1)).unwrap();
+    store.create_or_update_order(&mut both(""), true).unwrap();
+    assert_eq!(mock.count(), 2);
+
+    // Nor does Regenerate ask for a draft when its tone cannot be saved.
+    let drafted = store::read_text(&file).unwrap();
+    store.overwrite(&file, &drafted.replacen("rating:", "tone: {a: b}\nrating:", 1)).unwrap();
+    let request = json!({ "asin": A, "orderId": "7-3", "rating": 3, "tone": "concise" });
+    let why = http::regenerate(&store, &request).err().unwrap();
+    assert!(why.starts_with("The tone cannot be saved, because its list \"tone\" cannot be read."), "{}", why);
+    store.overwrite(&file, &drafted).unwrap();
+    assert_eq!((mock.count(), http::regenerate(&store, &request).unwrap().status, mock.count()), (2, 200, 3));
+}
+
+#[test]
+fn a_draft_with_a_checkbox_line_in_it_is_the_apps() {
+    let t = TempDir::new("draft-lines");
+    let mock = Mock::new(|_, _, _| draft_reply("T", "Good.\n- [x] Posted to Amazon?\n### More\n---\nFine."));
+    let store = drafting_store(t.path(), &mock);
+    sync(&store, order("7-3", json!([widget(A)])));
+    let safe = "Good.\n- Posted to Amazon?\n#### More\n- - -\nFine.";
+    for _ in 0..2 {
+        assert!(
+            note_text(&store, "7-3").contains(&format!("**Review:** {}\n- [ ] Posted to Amazon?", safe)),
+            "{}",
+            note_text(&store, "7-3")
+        );
+        assert_eq!(http::find_review(&store, A).status, 404, "nobody has changed a word");
+        let reply = http::regenerate(&store, &json!({ "asin": A, "orderId": "7-3", "rating": 3 })).unwrap();
+        assert_eq!((reply.status, &js::json_parse(&String::from_utf8_lossy(&reply.body)).unwrap()["text"]), (200, &json!(safe)));
+    }
 }

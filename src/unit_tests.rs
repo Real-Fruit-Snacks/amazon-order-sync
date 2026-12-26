@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+mod edited_notes;
 mod untidy_notes;
 
 // ---------------------------------------------------------------------------
@@ -723,7 +724,7 @@ fn words_typed_anywhere_in_the_review_survive_a_sync() {
             let note = empty.replace(notes::PLACEHOLDER, &format!("{}{}", start, typed.trim_end_matches('\n')));
             assert!(note != empty);
             for note in [note.clone(), note.replace('\n', "\r\n")] {
-                store.write_markdown_atomic(&file, &note).unwrap();
+                store.overwrite(&file, &note).unwrap();
                 // The second sync reads what the first one wrote.
                 for _ in 0..2 {
                     sync(&store, order("9-5", json!([widget("B0TYPED001")])));
@@ -799,7 +800,7 @@ fn note_lookups_follow_edits_moves_and_deletions() {
     std::fs::write(&first, &block).unwrap();
     assert_eq!(names("B0BLOCK001"), ["Order-1-1.md"]);
     // So is one the app makes.
-    store.write_markdown_atomic(&first, &text).unwrap();
+    store.overwrite(&first, &text).unwrap();
     assert_eq!(names("B0LOOKUP01"), ["Order-1-1.md"]);
 
     // Moved, copied in, then deleted.
@@ -1110,6 +1111,8 @@ struct Site {
     app: Arc<http::App>,
     server: Arc<tiny_http::Server>,
     url: String,
+    /// One for all requests, so that they share a connection.
+    agent: ureq::Agent,
 }
 
 impl Site {
@@ -1125,18 +1128,23 @@ impl Site {
         });
         let (a, s) = (Arc::clone(&app), Arc::clone(&server));
         std::thread::spawn(move || http::serve(a, s));
-        Site { app, server, url: format!("http://127.0.0.1:{}", port) }
+        Site { app, server, url: format!("http://127.0.0.1:{}", port), agent: store::agent(Duration::from_secs(30)) }
     }
     fn get(&self, path: &str) -> Value {
-        js::json_parse(&store::agent(Duration::from_secs(30)).get(&format!("{}{}", self.url, path)).call().unwrap().into_string().unwrap())
-            .unwrap()
+        js::json_parse(&self.agent.get(&format!("{}{}", self.url, path)).call().unwrap().into_string().unwrap()).unwrap()
     }
     fn post(&self, path: &str, body: Value) -> u16 {
-        match store::agent(Duration::from_secs(30)).post(&format!("{}{}", self.url, path)).send_string(&js::stringify(&body)) {
-            Ok(r) => r.status(),
-            Err(ureq::Error::Status(code, _)) => code,
+        self.answer(path, body).0
+    }
+    /// The status, and the reason when it is no success.
+    fn answer(&self, path: &str, body: Value) -> (u16, String) {
+        let reply = match self.agent.post(&format!("{}{}", self.url, path)).send_string(&js::stringify(&body)) {
+            Ok(reply) | Err(ureq::Error::Status(_, reply)) => reply,
             Err(e) => panic!("{}", e),
-        }
+        };
+        let status = reply.status();
+        let body = js::json_parse(&reply.into_string().unwrap()).unwrap_or(Value::Null);
+        (status, body["error"].as_str().unwrap_or("").to_string())
     }
 }
 
@@ -1221,7 +1229,7 @@ fn lists_that_an_editor_rewrote_are_read_and_kept() {
     let text = store::read_text(&file).unwrap();
     let text = notes::update_review_block(&text, "B0LISTS002", "Mine", "My own words.", Some(2.0)).unwrap();
     let text = notes::set_frontmatter_array_value(&text, "tone", "B0LISTS002", "concise").unwrap();
-    store.write_markdown_atomic(&file, &text).unwrap();
+    store.overwrite(&file, &text).unwrap();
     let whole = || {
         let mut order = site.get("/api/orders")["orders"][0].clone();
         order["modified"] = json!(0);
@@ -1234,7 +1242,7 @@ fn lists_that_an_editor_rewrote_are_read_and_kept() {
 
     let rewritten = with_lists_on_lines(&text);
     assert!(rewritten.contains("\nrating:\n  - 5\n  - 2\n") && rewritten.contains("\ntone:\n  - \"\"\n  - concise\n"), "{}", rewritten);
-    store.write_markdown_atomic(&file, &rewritten).unwrap();
+    store.overwrite(&file, &rewritten).unwrap();
     assert_eq!(whole(), whole_before);
     assert_eq!(http::find_review(store, "B0LISTS002").status, 200);
 
@@ -1289,7 +1297,7 @@ fn a_sync_keeps_words_in_a_note_that_was_edited() {
             assert_eq!(items(&posted), expected, "without {}", what);
             assert!(!notes::set_checkbox(&posted, "B0EDITED02", true).1, "without {}", what);
 
-            store.write_markdown_atomic(&file, &edited).unwrap();
+            store.overwrite(&file, &edited).unwrap();
             sync(&store, order("9-4", products()));
             let p = notes::parse_note(&store::read_text(&file).unwrap(), "", 0.0, &|_| None).unwrap().order;
             let (a, b) = (&p["items"][0], &p["items"][1]);
@@ -1812,7 +1820,7 @@ fn an_unedited_draft_never_reaches_the_review_form() {
     let generated = std::fs::read_to_string(&file).unwrap();
     let save = |text: &str| {
         let note = notes::update_review_block(&generated, "B0FILL0001", "My title", text, Some(3.0)).unwrap();
-        store.write_markdown_atomic(&file, &note).unwrap();
+        store.overwrite(&file, &note).unwrap();
     };
     save("Quiet at night.\n\nThe cord is short.");
     assert_eq!(offered(&store, "B0FILL0001"), untouched);
@@ -1826,7 +1834,7 @@ fn an_unedited_draft_never_reaches_the_review_form() {
     // Nor is a template: they come from the app as well.
     let (title, text) = notes::fallback_review(5.0);
     let note = notes::update_review_block(&generated, "B0FILL0001", &title, &text, Some(5.0)).unwrap();
-    store.write_markdown_atomic(&file, &note).unwrap();
+    store.overwrite(&file, &note).unwrap();
     assert_eq!(offered(&store, "B0FILL0001"), untouched);
 }
 
@@ -1838,7 +1846,7 @@ fn drafts_from_an_earlier_version_count_as_unedited_once() {
     let write = |id: &str, asin: &str, text: &str, posted: bool| {
         sync(&store, order(id, json!([widget(asin)])));
         let note = notes::update_review_block(&note_text(&store, id), asin, "T", text, Some(4.0)).unwrap();
-        store.write_markdown_atomic(&store.find_order_file(id).unwrap(), &notes::set_checkbox(&note, asin, posted).0).unwrap();
+        store.overwrite(&store.find_order_file(id).unwrap(), &notes::set_checkbox(&note, asin, posted).0).unwrap();
     };
     write("9-1", "B0EARLIER1", "Written by an earlier version.", false);
     write("9-2", "B0EARLIER2", "Already posted.", true);

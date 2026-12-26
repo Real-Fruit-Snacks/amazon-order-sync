@@ -8,6 +8,7 @@ use crate::js::{self, to_str, to_str_or_empty};
 use crate::jsdate::{self, now_ms};
 use crate::logbuf;
 use crate::notes::{self, guidance_for, prop};
+use crate::owned::{Meant, What};
 use crate::sections::{Layout, Section};
 use crate::store::{self, asset_type, js_truthy, Store};
 use crate::{elog, log};
@@ -415,12 +416,10 @@ fn route(app: &App, req: &mut Req) -> Resp {
                     let Some((file, content)) = store.review_note(&safe, prop(&payload, "orderId")) else {
                         return Ok(err(404, "ASIN not found in any order note"));
                     };
-                    let Some(updated) = Layout::read(&content).of(&safe).and_then(|section| section.with_checkbox(posted)) else {
+                    let Some(updated) = Layout::read(&content).of(&safe).map(|section| section.with_checkbox(posted)) else {
                         return Ok(err(404, NOT_IN_NOTE));
                     };
-                    if updated != content {
-                        store.write_markdown_atomic(&file, &updated).map_err(|e| e.to_string())?;
-                    }
+                    store.change_note(&file, &content, &updated, Meant::new(&safe, &[What::Posted]))?;
                     Ok(Resp::json(200, &json!({ "success": true, "posted": posted })))
                 })();
                 r.unwrap_or_else(|e| {
@@ -452,7 +451,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
             let Some(updated) = notes::update_review_block(&content, &safe, title, text, rating) else {
                 return Ok(err(404, NOT_IN_NOTE));
             };
-            store.write_markdown_atomic(&file, &updated).map_err(|e| e.to_string())?;
+            store.change_note(&file, &content, &updated, Meant::review(&safe, title, text, rating))?;
             drop(editing);
             let layout = Layout::read(&updated);
             let mut saved = json!({ "ok": true, "item_name": layout.of(&safe).map_or("", |section| section.name) });
@@ -720,7 +719,7 @@ fn analyze_order(store: &Store, order_id: &str) -> Resp {
     let mut existing = Map::new();
     let properties = notes::frontmatter(&content).unwrap_or_default();
     let layout = Layout::read(&content);
-    let list = |field: &str| notes::values(properties, field, layout.products.len()).unwrap_or_default();
+    let list = |field: &str| notes::values(properties, field, &layout.products).unwrap_or_default();
     let (brands, prices) = (list("brand"), list("price"));
     for (i, asin) in layout.products.iter().enumerate().filter(|(_, asin)| !asin.is_empty()) {
         let known = |list: &[String]| list.get(i).filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| "Unknown".into());
@@ -798,14 +797,17 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
         return Ok(err(404, "ASIN not found in any order note"));
     };
     let layout = Layout::read(&content);
-    let Some(section) = layout.of(&safe).filter(|section| section.has_review()) else {
+    let Some(section) = layout.of(&safe) else {
         return Ok(err(404, NOT_IN_NOTE));
     };
+    // Not after a request was spent on a draft.
+    notes::set_frontmatter_array_value(&content, "tone", &safe, &tone)
+        .map_err(|why| format!("The tone cannot be saved, because {}. Correct that in the note, then try again.", why))?;
     let state = |section: &Section| (section.review().to_string(), section.posted);
     let replaced = state(section);
     let name = if section.name.is_empty() { &safe } else { section.name };
     let features = section.features;
-    let brands = notes::values(notes::frontmatter(&content).unwrap_or_default(), "brand", layout.products.len()).unwrap_or_default();
+    let brands = notes::values(notes::frontmatter(&content).unwrap_or_default(), "brand", &layout.products).unwrap_or_default();
     let brand = section.product.and_then(|n| brands.get(n)).cloned().unwrap_or_default();
     let rating_v = match rating {
         Some(r) => r,
@@ -856,7 +858,7 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
                 other => other.clone(),
             };
             if !draft.fallback && js_truthy(Some(&draft.text)) {
-                if let Err(why) = store.remember_generated_draft(&to_str(Some(&text))) {
+                if let Err(why) = store.remember_generated_draft(&to_str(Some(&title)), &to_str(Some(&text))) {
                     return Ok(err(500, &format!("The new draft was not kept. {}", why)));
                 }
                 fallback = false;
@@ -877,12 +879,14 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     if Layout::read(&content).of(&safe).map(state) != Some(replaced) {
         return Ok(err(409, "This review changed while the draft was being written, so it was kept. Regenerate it again to replace it."));
     }
-    let Some(updated) = notes::update_review_block(&content, &safe, &to_str_or_empty(Some(&title)), &to_str_or_empty(Some(&text)), rating)
-    else {
+    let (new_title, new_text) = (to_str_or_empty(Some(&title)), to_str_or_empty(Some(&text)));
+    let Some(updated) = notes::update_review_block(&content, &safe, &new_title, &new_text, rating) else {
         return Ok(err(500, "Failed to update review block"));
     };
-    let with_tone = notes::set_frontmatter_array_value(&updated, "tone", &safe, &tone).unwrap_or(updated);
-    store.write_markdown_atomic(&file, &with_tone).map_err(|e| e.to_string())?;
+    let updated = notes::set_frontmatter_array_value(&updated, "tone", &safe, &tone)?;
+    let mut meant = Meant::review(&safe, &new_title, &new_text, rating);
+    meant.what.push(What::Tone);
+    store.change_note(&file, &content, &updated, meant)?;
     let model = match prop(payload, "model") {
         Some(Value::String(m)) if !js::trim(m).is_empty() => js::trim(m).to_string(),
         _ => store.gemini_model.clone(),
@@ -944,21 +948,22 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
     let editing = store.edit();
     let original = store::read_text(&file).map_err(|e| e.to_string())?;
     let mut content = original.clone();
+    let mut meant = Meant::new(&safe, &[]);
     if reviewed {
-        let Some(updated) = notes::update_review_block(&original, &safe, title.unwrap_or(""), text.unwrap_or(""), rating) else {
+        let (title, text) = (title.unwrap_or(""), text.unwrap_or(""));
+        let Some(updated) = notes::update_review_block(&original, &safe, title, text, rating) else {
             return Ok(err(404, NOT_IN_NOTE));
         };
         content = notes::set_checkbox(&updated, &safe, true).0;
+        meant = Meant::review(&safe, title, text, rating);
+        meant.what.push(What::Posted);
     }
     if let Some(v) = votes {
-        match notes::set_frontmatter_array_value(&content, "helpful_votes", &safe, &js::num_to_string(v)) {
-            Some(updated) => content = updated,
-            None => elog!("The helpful votes of {} were not saved: the lists in {} do not match.", safe, store::file_name_str(&file)),
-        }
+        content = notes::set_frontmatter_array_value(&content, "helpful_votes", &safe, &js::num_to_string(v))
+            .map_err(|why| format!("{} was not changed, because {}.", store::file_name_str(&file), why))?;
+        meant.what.push(What::Votes);
     }
-    if content != original {
-        store.write_markdown_atomic(&file, &content).map_err(|e| e.to_string())?;
-    }
+    store.change_note(&file, &original, &content, meant)?;
     drop(editing);
     if reviewed {
         headless.clear_missing_review(&safe);

@@ -182,7 +182,7 @@ pub fn import_files(store: &Store, files: &[CsvFile]) -> Value {
                         "brand": "",
                         "current_price": format_backfill_price(col(r, "unit price"), qty, col(r, "currency")),
                         "link": "",
-                        "features": format!("- Quantity: {}\n- Source: Amazon data export", qty),
+                        "features": notes::imported_features(qty),
                         "image": "",
                     })
                 })

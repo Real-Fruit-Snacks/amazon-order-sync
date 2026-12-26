@@ -15,6 +15,7 @@ mod jsdate;
 mod lists;
 mod logbuf;
 mod notes;
+mod owned;
 mod sections;
 mod store;
 #[cfg(windows)]
