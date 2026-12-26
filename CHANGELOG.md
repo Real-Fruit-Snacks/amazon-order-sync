@@ -7,11 +7,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Looking up notes is faster, and a sync keeps more of what you type or change in a note.
 
-- Checks and imports are faster with thousands of notes on an NTFS drive. In a test with 5,000 notes, 100 new orders took 2 to 5 seconds instead of 10 to 11. Saving a review no longer makes the dashboard read every note again.
-- A review is kept at the next sync wherever you type it in its section, and also when you deleted its checkbox or its link.
-- Stars, votes, tone, brand and price are kept when an editor rewrites a note's lists line by line. Names keep their apostrophes, as in Levi's.
-- Lines in a review that start with `- [` or `---` no longer cut it off in the dashboard.
-- Saves made at the same moment no longer undo each other. **Regenerate** leaves a review alone that changed while the draft was being written.
+- Checks and imports are faster with thousands of notes on an NTFS drive. In a test with 5,000 notes, 100 new orders took about 4 seconds instead of 10 to 11. Saving a review no longer makes the dashboard read every note again.
+- Everything you type under **My Review** is kept at the next sync, also when you deleted the checkbox or the link. What you typed above the link or below the checkbox stays there.
+- When a note no longer says which product a review, a rating or a vote count belongs to, a sync leaves the note as it is and says what to put back. Earlier versions could give a review and its checkbox to the product next to it. The same goes for a review of a product that the order no longer lists, which used to be dropped.
+- Stars, votes, tone, brand and price are kept however an editor writes a note's lists. Names keep their apostrophes, as in Levi's. Ratings typed as `4/5` or `★★★★` count.
+- Lists, checkboxes, headings and `---` lines in a review no longer cut it off.
+- A draft counts as edited wherever you change a word in it.
+- Saves made at the same moment no longer undo each other. **Regenerate** leaves a review alone that you changed or marked as posted while the draft was being written.
+- A note that moves to another folder during a sync or an import no longer gets a second copy.
 - Review links in notes, the dashboard and the tray open the Amazon store from your settings.
 - If your sync program keeps a second copy of the draft record, the app reads both.
 
