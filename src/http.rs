@@ -764,11 +764,7 @@ pub fn find_review(store: &Store, asin: &str) -> Resp {
         let Ok(content) = store::read_text(&file) else {
             return err(500, "read failed");
         };
-        let (head, list) = notes::inline_asins(&content);
-        if !head.contains(&format!("\"{}\"", asin)) {
-            continue;
-        }
-        let Some(index) = list.iter().position(|a| a == asin) else { continue };
+        let Some(index) = notes::asin_position(&content, asin) else { continue };
         let blocks: Vec<&str> = content.split(notes::REVIEW_HEADER).collect();
         if blocks.len() <= index + 1 {
             continue;

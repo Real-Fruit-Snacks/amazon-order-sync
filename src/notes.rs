@@ -112,7 +112,7 @@ fn split_inline_array(inner: &str) -> Vec<String> {
                 in_quotes = false;
             }
             current.push(ch);
-        } else if ch == '"' || ch == '\'' {
+        } else if (ch == '"' || ch == '\'') && js::trim(&current).is_empty() {
             in_quotes = true;
             quote = ch;
             current.push(ch);
@@ -159,36 +159,36 @@ fn extract_inline_array_inner<'a>(content: &'a str, field: &str) -> Option<&'a s
     None
 }
 
-fn unescape_inline_value(s: &str) -> String {
-    let once = js::replace_with(re(r"\\(.)", "g"), s, true, |m, s| m.group(s, 1).unwrap_or("").to_string());
-    let unq = js::replace_str(re(r#"['"]"#, "g"), &once, true, "");
-    js::trim(&unq).to_string()
+/// The text of one list entry: the quotes around it go, the ones inside it stay.
+fn entry_text(raw: &str) -> String {
+    let s = js::trim(raw);
+    if let Some(inner) = s.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+        let plain = js::replace_with(re(r"\\(.)", "g"), inner, true, |m, s| m.group(s, 1).unwrap_or("").to_string());
+        return js::trim(&plain).to_string();
+    }
+    if let Some(inner) = s.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')) {
+        return js::trim(&inner.replace("''", "'")).to_string();
+    }
+    s.to_string()
+}
+
+/// Every entry of a list, written as `field: [a, b]` or, as some editors write it back, as one
+/// `- a` line for each entry.
+fn list_entries(content: &str, field: &str) -> Option<Vec<String>> {
+    if let Some(inner) = extract_inline_array_inner(content, field) {
+        let entries = if js::trim(inner).is_empty() { Vec::new() } else { split_inline_array(inner) };
+        return Some(entries.iter().map(|p| entry_text(p)).collect());
+    }
+    let lines = find(re(&format!(r"^{}:\s*\r?\n((?:[ \t]*-(?:[ \t]+.*)?\r?(?:\n|$))*)", field), "m"), content)?;
+    let lines = lines.group(content, 1).unwrap_or("").lines();
+    Some(lines.map(|l| entry_text(js::trim(l).strip_prefix('-').unwrap_or(""))).collect())
 }
 
 /// Filtering parser: drops empty entries. Only for existence checks and the
 /// `asin` array (which never has empty entries).
 pub fn parse_array_field(content: &str, field: &str) -> Vec<String> {
-    if let Some(inner) = extract_inline_array_inner(content, field) {
-        return split_inline_array(inner).iter().map(|p| unescape_inline_value(p)).filter(|v| !v.is_empty()).collect();
-    }
-    let ml = re(&format!(r"^{}:\s*\r?\n((?:\s+-\s+.*\r?\n?)*)", field), "m");
-    if let Some(m) = find(ml, content) {
-        let lines_str = m.group(content, 1).unwrap_or("");
-        let mut result = Vec::new();
-        for line in js::split(re(r"\r?\n", ""), lines_str) {
-            if js::trim(&line).starts_with("---") {
-                continue;
-            }
-            if let Some(im) = find(re(r"^\s+-\s+(.*)$", ""), &line) {
-                let raw = im.group(&line, 1).unwrap_or("");
-                let val = js::replace_str(re(r#"['"]"#, "g"), raw, true, "");
-                let val = js::trim(&val).to_string();
-                if !val.is_empty() {
-                    result.push(val);
-                }
-            }
-        }
-        return result;
+    if let Some(entries) = list_entries(content, field) {
+        return entries.into_iter().filter(|v| !v.is_empty()).collect();
     }
     let single = re(&format!(r#"^{}:\s*['"]?(.*?)['"]?\s*\r?$"#, field), "m");
     if let Some(m) = find(single, content) {
@@ -202,11 +202,7 @@ pub fn parse_array_field(content: &str, field: &str) -> Vec<String> {
 
 /// Alignment-preserving parser for fields that hold "" entries.
 pub fn parse_aligned_array(content: &str, field: &str) -> Vec<String> {
-    let Some(inner) = extract_inline_array_inner(content, field) else { return Vec::new() };
-    if js::trim(inner).is_empty() {
-        return Vec::new();
-    }
-    split_inline_array(inner).iter().map(|p| unescape_inline_value(p)).collect()
+    list_entries(content, field).unwrap_or_default()
 }
 
 /// One double-quoted YAML value: CR/LF become a space, `\` and `"` escaped.
@@ -570,6 +566,17 @@ pub fn inline_asins(content: &str) -> (&str, Vec<String>) {
     (head, list.group(head, 1).unwrap_or("").split(',').map(|s| js::trim(s).replace('"', "")).collect())
 }
 
+/// Where a product stands in the list of a note, as the review lookup reads it.
+pub fn asin_position(content: &str, asin: &str) -> Option<usize> {
+    let (head, list) = inline_asins(content);
+    if head.contains(&format!("\"{}\"", asin)) {
+        if let Some(i) = list.iter().position(|a| a == asin) {
+            return Some(i);
+        }
+    }
+    parse_array_field(&frontmatter(content)?, "asin").iter().position(|a| a == asin)
+}
+
 /// Every product number a lookup can find in a note.
 pub fn listed_asins(content: &str) -> std::collections::HashSet<String> {
     let mut asins: std::collections::HashSet<String> = inline_asins(content).1.into_iter().collect();
@@ -748,8 +755,11 @@ pub fn set_frontmatter_array_value(md: &str, field: &str, asin: &str, value: &st
     let mut values: Vec<String> = (0..asins.len()).map(|i| existing.get(i).cloned().unwrap_or_default()).collect();
     values[index] = value.to_string();
     let line = format!("{}: [{}]", field, values.iter().map(|v| yaml_escape(v)).collect::<Vec<_>>().join(", "));
-    let line_src = format!(r"^{}:.*$", field);
-    let new_fm = if js::test(re(&line_src, "m"), fm) { replace_first(&line_src, "m", fm, &line) } else { format!("{}{}{}", fm, nl, line) };
+    // The old list is its line and any `- entry` lines below it.
+    let new_fm = match find(re(&format!(r"^{}:.*(?:\r?\n[ \t]*-(?:[ \t]+.*)?(?=\r?\n|$))*", field), "m"), fm) {
+        Some(old) => format!("{}{}{}", &fm[..old.start], line, &fm[old.end..]),
+        None => format!("{}{}{}", fm, nl, line),
+    };
     Some(format!("{}---{}{}{}---{}", &md[..m.start], nl, new_fm, nl, &md[m.end..]))
 }
 

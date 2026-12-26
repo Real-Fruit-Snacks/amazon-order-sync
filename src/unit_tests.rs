@@ -367,6 +367,24 @@ fn t56_bracket_inside_a_quoted_value() {
 }
 
 #[test]
+fn names_keep_their_quotes_and_signs() {
+    for brand in ["Levi's", "Bob \"Bo\" & Co", r"Back\slash", "One, Two]", "'Tis", "- Dash", "Crème 📦"] {
+        let mut first = widget("B0QUOTE001");
+        first["brand"] = json!(brand);
+        let note = notes::build_note(&order("9-1", json!([first, widget("B0QUOTE002")])), &[], 2, "amazon.com");
+        for note in [note.clone(), note.replace('\n', "\r\n")] {
+            let p = notes::parse_note(&note, "", 0.0, &|_| None).unwrap().order;
+            assert_eq!(p["items"][0]["brand"], brand);
+            assert_eq!(p["items"][1]["brand"], "Acme");
+        }
+    }
+    // Written by hand, without quotes around the entries.
+    assert_eq!(notes::parse_aligned_array("brand: [Levi's, Acme, 'It''s']\n", "brand"), ["Levi's", "Acme", "It's"]);
+    assert_eq!(notes::parse_aligned_array("brand:\n- Levi's\n-\n- \"\"\n- Acme\nprice: []\n", "brand"), ["Levi's", "", "", "Acme"]);
+    assert!(notes::parse_aligned_array("brand:\n- Acme\nprice: []\n", "price").is_empty());
+}
+
+#[test]
 fn t37_guidance() {
     let g = notes::guidance_for("login-required");
     assert_eq!(g["message"], "Your Amazon session expired.");
@@ -967,6 +985,62 @@ fn a_saved_note_is_read_again_and_the_others_are_kept() {
     assert_eq!(items()[1]["reviewMissing"], true);
     assert_eq!(site.post("/api/dismiss-missing", json!({ "asin": "B0KEPT0002" })), 200);
     assert_eq!(items()[1].get("reviewMissing"), None);
+}
+
+/// The note as an editor writes it back after a change to its properties: every entry of a list
+/// on a line of its own, with quotes only where they are needed.
+fn with_lists_on_lines(note: &str) -> String {
+    let (head, rest) = note.split_once("\n---\n").unwrap();
+    let mut out = String::new();
+    for line in head.lines() {
+        let Some((field, list)) = line.split_once(": [") else {
+            out.push_str(&format!("{}\n", line));
+            continue;
+        };
+        out.push_str(&format!("{}:\n", field));
+        for entry in list.trim_end_matches(']').split(", ") {
+            out.push_str(&format!("  - {}\n", if entry == "\"\"" { entry } else { entry.trim_matches('"') }));
+        }
+    }
+    format!("{}---\n{}", out, rest)
+}
+
+#[test]
+fn lists_that_an_editor_rewrote_are_read_and_kept() {
+    let t = TempDir::new("lists");
+    let site = Site::new(t.path(), json!({}));
+    let store = &site.app.store;
+    let (mut a, mut b) = (widget("B0LISTS001"), widget("B0LISTS002"));
+    (a["review_rating"], a["helpful_votes"], a["brand"]) = (json!("5"), json!(3), json!("Levi's"));
+    b["review_rating"] = json!("2");
+    store.create_or_update_order(&mut order("9-3", json!([a, b])), false).unwrap();
+    let file = store.find_order_file("9-3").unwrap();
+    let text = store::read_text(&file).unwrap();
+    let text = notes::update_review_block(&text, "B0LISTS002", "Mine", "My own words.", Some(2.0)).unwrap();
+    let text = notes::set_frontmatter_array_value(&text, "tone", "B0LISTS002", "concise").unwrap();
+    store.write_markdown_atomic(&file, &text).unwrap();
+    let items = || site.get("/api/orders")["orders"][0]["items"].clone();
+    let before = items();
+    assert_eq!((&before[0]["rating"], &before[0]["helpfulVotes"], &before[1]["tone"]), (&json!("5"), &json!(3), &json!("concise")));
+
+    let rewritten = with_lists_on_lines(&text);
+    assert!(rewritten.contains("\nrating:\n  - 5\n  - 2\n") && rewritten.contains("\ntone:\n  - \"\"\n  - concise\n"), "{}", rewritten);
+    store.write_markdown_atomic(&file, &rewritten).unwrap();
+    assert_eq!(items(), before);
+    assert_eq!(http::find_review(store, "B0LISTS002").status, 200);
+
+    // A new value for one product replaces the whole list and keeps the other product's value.
+    assert_eq!(site.post("/api/review-check-result", json!({ "asin": "B0LISTS002", "reviewed": false, "helpful_votes": 8 })), 200);
+    let text = store::read_text(&file).unwrap();
+    assert!(text.contains("\nhelpful_votes: [\"3\", \"8\"]\ntone:\n  - \"\"\n"), "{}", text);
+
+    // A sync does not name stars, votes or tones, and keeps those of the note.
+    store.create_or_update_order(&mut order("9-3", json!([widget("B0LISTS001"), widget("B0LISTS002")])), false).unwrap();
+    let after = items();
+    for (n, votes) in [(0, 3), (1, 8)] {
+        assert_eq!((&after[n]["rating"], &after[n]["tone"]), (&before[n]["rating"], &before[n]["tone"]));
+        assert_eq!(after[n]["helpfulVotes"], votes);
+    }
 }
 
 #[test]
