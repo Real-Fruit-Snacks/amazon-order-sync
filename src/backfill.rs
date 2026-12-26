@@ -207,7 +207,7 @@ pub fn import_files(store: &Store, files: &[CsvFile]) -> Value {
                 "backfill": true,
                 "items": items,
             });
-            match store.create_or_update_order(&mut payload, false) {
+            match store.create_order(&mut payload) {
                 Ok(()) => {
                     imported_orders += 1;
                     imported_items += n;

@@ -968,6 +968,32 @@ fn a_saved_note_is_read_again_and_the_others_are_kept() {
 }
 
 #[test]
+fn an_import_leaves_known_orders_alone() {
+    let t = TempDir::new("import");
+    let store = store_with(t.path(), json!({}));
+    let mut undated = order("9-1", json!([widget("B0IMPORT01")]));
+    undated["date"] = json!("");
+    sync(&store, undated);
+    let known = note_text(&store, "9-1");
+    let csv = "Order ID,Order Date,Product Name,ASIN,Unit Price\n9-1,2023-05-01,Old,B0IMPORT01,1\n9-2,2023-05-02,New,B0IMPORT02,2\n9-2,2023-05-02,Other,B0IMPORT03,3\n";
+    let import = || backfill::import_files(&store, &[backfill::CsvFile { name: "a.csv".into(), content: csv.into() }]);
+    let first = import();
+    assert_eq!(
+        (&first["imported_orders"], &first["imported_items"], &first["skipped_existing"]),
+        (&json!(1), &json!(2), &json!(1)),
+        "{}",
+        first
+    );
+    assert_eq!(note_text(&store, "9-1"), known);
+    let new = t.path().join("Orders/2023/05-May/Order-9-2.md");
+    assert!(new.is_file());
+    copy_with_review(&new, &new, "B0IMPORT02", "Written after the import.");
+    assert_eq!(import()["skipped_existing"], 2);
+    assert!(note_text(&store, "9-2").contains("Written after the import."));
+    assert_eq!(store.walk_orders().len(), 2);
+}
+
+#[test]
 fn t50_prune_vote_timestamps() {
     let t = TempDir::new("prune");
     let store = store_with(t.path(), json!({}));

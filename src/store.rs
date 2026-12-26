@@ -642,6 +642,15 @@ impl Store {
     }
 
     pub fn create_or_update_order(&self, payload: &mut Value, generate_drafts: bool) -> Result<(), String> {
+        self.write_order(payload, generate_drafts, true)
+    }
+
+    /// Write the note of an order that `find_order_file` has just not found.
+    pub fn create_order(&self, payload: &mut Value) -> Result<(), String> {
+        self.write_order(payload, false, false)
+    }
+
+    fn write_order(&self, payload: &mut Value, generate_drafts: bool, look_elsewhere: bool) -> Result<(), String> {
         match payload {
             Value::Null => return Err("Cannot set properties of null (setting 'items')".into()),
             Value::Object(m) => {
@@ -681,7 +690,13 @@ impl Store {
 
         // A note already where this one belongs is the one to update, and is never replaced by
         // another copy.
-        let existing_file = if file_path.is_file() { Some(file_path.clone()) } else { self.find_order_file(&order_id) };
+        let existing_file = if file_path.is_file() {
+            Some(file_path.clone())
+        } else if look_elsewhere {
+            self.find_order_file(&order_id)
+        } else {
+            None
+        };
         let existing = match &existing_file {
             Some(f) => read_text(f).map_err(|e| io_msg(&e))?,
             None => String::new(),
