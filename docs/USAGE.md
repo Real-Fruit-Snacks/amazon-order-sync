@@ -58,7 +58,7 @@ Back up your notes and configuration. On Windows, choose **Quit and stop server*
 
 The local server generated the [sample notes](samples) from three fictional orders. The project checks regenerate them and compare the results with the files in the repository.
 
-The server wrote these files for the three examples.
+The server wrote these notes and pictures for the three examples.
 
 <!-- sample-files:begin -->
 ```text

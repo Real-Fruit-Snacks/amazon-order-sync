@@ -25,7 +25,7 @@ The server listens on `http://127.0.0.1:27483` (the `port` setting). It answers 
 | `POST /api/headless-complete`| Completion ping from the headless-run extension (409 when idle). |
 | `POST /api/headless-setup`   | Open a visible browser window for the one-time Amazon login (clears the login-block gate, v1.8.2). |
 | `GET /api/review-check-queue`| ASINs due for a vote refresh / posted-review detection (cap 20). |
-| `POST /api/review-check-result` | Apply one review-check scrape: real review -> note + checkbox + votes, or votes-only. Saves all of it, or answers 500 with the reason and changes nothing. Optional `page_state` (`loaded`/`captcha`/`error`, default `loaded`) drives removed-review detection; non-loaded pages record nothing. |
+| `POST /api/review-check-result` | Apply one review-check scrape: real review -> note + checkbox + votes, or votes-only. Words of your own in the note stay, and only the checkbox and the votes change. Answers 500 with the reason when it changes nothing, or when the votes have no place in the note and it saved only the review. Optional `page_state` (`loaded`/`captcha`/`error`, default `loaded`) drives removed-review detection; non-loaded pages record nothing. |
 | `POST /api/dismiss-missing`  | Clear one missing-review flag `{asin}` (re-detection starts fresh; 404 unknown). |
 | `POST /api/review-check-now` | Trigger a review check; instant ok on an empty queue, 409 while any run is active. |
 | `POST /api/client-log`       | Extension log forwarding: `{lines:[1..100 strings]}`, appended to the daemon log ring buffer with an `[ext] ` prefix. |

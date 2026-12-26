@@ -96,7 +96,8 @@ those the app has written itself. With thousands of imported orders the
 dashboard stays fast during a sync.
 
 It never remembers where a note is: before each change it looks in the folders
-again, so you can move and rename folders while the app runs.
+again, so you can move and rename folders while the app runs. A link or junction
+inside `Orders` that leads to another folder is not followed.
 
 ### Gemini API key
 
@@ -332,10 +333,11 @@ it on Amazon yourself.
    fills in your saved title, text and rating; check them, then submit. It
    leaves the form empty while the review text is still word for word what the
    app wrote, and leaves the stars alone until you have chosen a rating.
-4. On the next sync the extension finds the posted review, imports what you
-   actually posted (title, text, rating) and ticks `- [x] Posted to Amazon?`.
-   Re-syncing never overwrites an existing review, a checked box or what you
-   typed next to them under **My Review**.
+4. On the next sync the extension finds the posted review and ticks
+   `- [x] Posted to Amazon?`. Your own words stay as they are in the note. When
+   it holds none, or only a draft that you have not changed, it gets the title
+   and text from Amazon. Re-syncing never overwrites a checked box or what you
+   typed next to it under **My Review**.
 
 The app knows whose review it is by the link to Amazon above it, and where it
 ends by the checkbox below it. A review can hold any text, also headings, lists
@@ -350,22 +352,31 @@ line. A sync goes on with the next order. You find the reason in the dashboard,
 the extension's activity list or the server log.
 
 This happens when you have deleted so much that the app cannot tell which
-product a line belongs to, or when the note has your review of a product that
-the order no longer lists. It also happens when you type a line outside the
-products, for example below the order's total, or put another picture file in the
+product a line belongs to. It also happens when you type a line outside the
+products, for example below the order's total, or put another picture in the
 place of a product's own. Put it under **My Review** instead, and it stays. The
-names, prices, status and pictures from Amazon are written anew.
+order's number, date, total, status and address and the names, prices and
+pictures of its products are written anew, so what you add to one of these lines
+goes at the next sync.
 
-The app keeps a fingerprint of each draft it writes in
-`<notesPath>/.generated-drafts.json` and compares the letters and digits. The
-first time this version opens notes that already hold Gemini drafts, it cannot
-tell which of them you have edited, so it counts every draft that is not posted
-as unedited. The dashboard says so on each one. Change a word in the ones you
-have finished and save them. The same happens when the file is lost or damaged.
-While it cannot be read, the extension fills in nothing, and a new draft that
-cannot be recorded is not written; the dashboard shows the reason. If you sync
-the notes folder between computers and your sync program keeps a second copy of
-the file, the app reads both.
+A product that the order no longer lists, because you cancelled or returned it,
+stays in the note below the others when it has a review, features or anything
+else that can be yours. Delete its part of the note when you do not want it.
+
+The app keeps a fingerprint of each draft it writes, and of each review it gets
+from Amazon, in `<notesPath>/.generated-drafts.json`. Only what it finds there
+or knows as one of its templates makes room for a newer text. Before it fills in
+Amazon's form it compares the letters and digits.
+
+The first time this version opens notes that already hold Gemini drafts, it
+cannot tell which of them you have edited. It writes over none of them, but it
+counts every draft that is not posted as unedited and leaves Amazon's form empty
+for it. The dashboard says so on each one. Change a word in the ones you have
+finished and save them. The same happens when the file is lost or damaged. While
+it cannot be read, the extension fills in nothing, and a new draft that cannot
+be recorded is not written; the dashboard shows the reason. If you sync the
+notes folder between computers and your sync program keeps a second copy of the
+file, the app reads both.
 
 ## Windows tray menu
 
