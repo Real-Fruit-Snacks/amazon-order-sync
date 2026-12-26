@@ -719,9 +719,10 @@ fn an_order_lookup_always_agrees_with_a_full_walk() {
         put(&note(&month(id % 24), id));
     }
     put(&orders.join("assets/B0FINDER01.jpg"));
-    let agree = |step: &str| {
+    // The order that a step is about comes first: a lookup that lists a folder forgets it.
+    let agree = |step: &str, about: usize| {
         let all = store.walk_orders();
-        for id in (0..18).chain([33, 34, 40, 64]).chain(240..247) {
+        for id in [about].into_iter().chain(0..18).chain([33, 34, 40, 64]).chain(240..247) {
             let name = format!("Order-{}.md", id);
             let first = all.iter().find(|f| f.file_name().unwrap() == name.as_str());
             assert_eq!(store.find_order_file(&id.to_string()).as_ref(), first, "{}, order {}", step, id);
@@ -741,32 +742,32 @@ fn an_order_lookup_always_agrees_with_a_full_walk() {
     // Each change goes to a folder that was remembered until now.
     remember();
     std::fs::rename(note(&month(0), 0), note(&month(1), 0)).unwrap();
-    agree("a note moved to another month");
+    agree("a note moved to another month", 0);
     std::fs::remove_file(note(&month(2), 2)).unwrap();
-    agree("a note deleted");
+    agree("a note deleted", 2);
     put(&note(&month(4), 3));
-    agree("a second copy in a later month");
+    agree("a second copy in a later month", 3);
     put(&note(&month(5), 6));
-    agree("a second copy in an earlier month");
+    agree("a second copy in an earlier month", 6);
     std::fs::rename(note(&month(7), 7), note(&month(7), 240)).unwrap();
-    agree("a note given another order's name");
+    agree("a note given another order's name", 240);
     put(&note(&month(8).join("from the other computer"), 241));
-    agree("a new folder inside a month");
+    agree("a new folder inside a month", 241);
     std::fs::rename(month(9), month(8).join("moved")).unwrap();
-    agree("a month moved into another");
+    agree("a month moved into another", 9);
     std::fs::rename(month(10), orders.join("2020/October")).unwrap();
-    agree("a month renamed");
+    agree("a month renamed", 10);
     std::fs::remove_dir_all(month(11)).unwrap();
-    agree("a month deleted");
+    agree("a month deleted", 11);
     put(&note(&orders.join("2031/01-Month"), 242));
-    agree("a new year");
+    agree("a new year", 242);
     std::fs::remove_file(note(&month(12), 12)).unwrap();
     std::fs::create_dir(note(&month(12), 12)).unwrap();
-    agree("a folder named like a note");
+    agree("a folder named like a note", 12);
     put(&note(&note(&month(12), 12), 243));
-    agree("a note in that folder");
+    agree("a note in that folder", 243);
     put(&month(13).join("ORDER-244.MD"));
-    agree("a name in capitals");
+    agree("a name in capitals", 244);
 
     // The same again, with each folder's date put back as copy programs do.
     std::fs::remove_dir_all(orders.join("2031")).unwrap();
@@ -780,11 +781,11 @@ fn an_order_lookup_always_agrees_with_a_full_walk() {
         assert_eq!(std::fs::metadata(&dir).unwrap().modified().unwrap(), date);
     };
     quietly(month(14), &|dir| put(&note(&dir.join("copy"), 245)));
-    agree("a new folder, date put back");
+    agree("a new folder, date put back", 245);
     quietly(month(15), &|dir| std::fs::rename(month(16), dir.join("moved")).unwrap());
-    agree("a month moved in, date put back");
+    agree("a month moved in, date put back", 16);
     quietly(month(17), &|dir| put(&note(dir, 246)));
-    agree("a new note, date put back");
+    agree("a new note, date put back", 246);
 }
 
 /// Set a folder's modified date, as a program that copies folders with their dates does.
