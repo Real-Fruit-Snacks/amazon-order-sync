@@ -943,13 +943,23 @@ fn a_folder_is_remembered_for_a_short_time_only() {
     assert_ne!(unsafe { GetFileInformationByHandleEx(folder.as_raw_handle(), FileBasicInfo, (&raw mut times).cast(), size) }, 0);
     let note = month.join("restored/Order-6-1.md");
     std::fs::create_dir_all(note.parent().unwrap()).unwrap();
-    std::fs::write(&note, "x").unwrap();
+    let item = || json!([widget("B0SETBACK1")]);
+    std::fs::write(&note, notes::build_note(&order("6-1", item()), &[], 3, "amazon.com")).unwrap();
     // SAFETY: as above.
     assert_ne!(unsafe { SetFileInformationByHandle(folder.as_raw_handle(), FileBasicInfo, (&raw const times).cast(), size) }, 0);
     drop(folder);
     assert_eq!(store.find_order_file("6-1"), None, "without this the test shows nothing");
+    // Right before a note is written, only the disk counts.
+    let csv = "Order ID,Order Date,ASIN,Product Name\n6-1,2026-08-01T10:00:00Z,B0SETBACK1,Lamp\n";
+    let done = backfill::import_files(&store, &[backfill::CsvFile { name: "a.csv".into(), content: csv.into() }]);
+    assert_eq!((&done["imported_orders"], &done["skipped_existing"], &done["errors"]), (&json!(0), &json!(1), &json!([])));
+    assert_eq!(store.create_order(&mut order("6-1", item())), Ok(false));
+    assert_eq!(store.walk_orders(), std::slice::from_ref(&note));
     store.finder.age(Duration::from_secs(10));
-    assert_eq!(store.find_order_file("6-1"), Some(note));
+    assert_eq!(store.find_order_file("6-1").as_ref(), Some(&note));
+    // A sync moves the note it finds, and does not write a second one.
+    sync(&store, order("6-1", item()));
+    assert_eq!(store.walk_orders(), [month.join("Order-6-1.md")]);
 }
 
 /// Set a folder's modified date, as a program that copies folders with their dates does.

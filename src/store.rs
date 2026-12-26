@@ -289,8 +289,7 @@ impl Store {
         out
     }
 
-    /// Always from the folders as they are now, never from memory: the note is about to be
-    /// written, and another computer or a restored backup can add a second copy at any time.
+    /// The note of an order, where it is now.
     pub fn find_order_file(&self, order_id: &str) -> Option<PathBuf> {
         self.finder.find(&self.notes_path.join("Orders"), &format!("Order-{}.md", order_id))
     }
@@ -706,7 +705,8 @@ impl Store {
 
         // A note already where this one belongs is the one to update, and is never replaced by
         // another copy.
-        let find = || if file_path.is_file() { Some(file_path.clone()) } else { self.find_order_file(&order_id) };
+        let anew = || self.finder.find_anew(&self.notes_path.join("Orders"), &format!("Order-{}.md", order_id));
+        let find = || if file_path.is_file() { Some(file_path.clone()) } else { anew() };
         let existing_file = if only_new { None } else { find() };
         let existing = match &existing_file {
             Some(f) => read_text(f).map_err(|e| io_msg(&e))?,

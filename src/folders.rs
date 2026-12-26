@@ -36,7 +36,13 @@ pub struct NoteFinder {
 impl NoteFinder {
     /// The first file called `name` in `root` and the folders below it, in walk order.
     pub fn find(&self, root: &Path, name: &str) -> Option<PathBuf> {
-        self.find_in(root, OsStr::new(name), system::keeps_change_times(root))
+        self.find_in(root, OsStr::new(name), system::keeps_change_times(root), false)
+    }
+
+    /// The same, from the lists of all folders. For a note that is about to be written: nothing
+    /// that is remembered may lead to a second one.
+    pub fn find_anew(&self, root: &Path, name: &str) -> Option<PathBuf> {
+        self.find_in(root, OsStr::new(name), system::keeps_change_times(root), true)
     }
 
     /// As if all folders had been listed that much earlier.
@@ -45,11 +51,11 @@ impl NoteFinder {
         self.flat.lock().unwrap().values_mut().for_each(|(_, listed)| *listed -= by);
     }
 
-    fn find_in(&self, dir: &Path, name: &OsStr, timed: bool) -> Option<PathBuf> {
+    fn find_in(&self, dir: &Path, name: &OsStr, timed: bool, anew: bool) -> Option<PathBuf> {
         // Read before the listing, so that a change during it makes the time out of date.
         let changed = if timed { system::change_time(dir) } else { None };
         let known = |(time, listed): &(i64, Instant)| Some(*time) == changed && listed.elapsed() < REMEMBERED;
-        let known_flat = self.flat.lock().unwrap().get(dir).is_some_and(known);
+        let known_flat = !anew && self.flat.lock().unwrap().get(dir).is_some_and(known);
         // Only a plain "not found" counts. A hit is looked up in the list too, because Windows
         // also finds names that differ in capitals.
         if known_flat && std::fs::symlink_metadata(dir.join(name)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
@@ -66,7 +72,7 @@ impl NoteFinder {
             None => self.flat.lock().unwrap().remove(dir),
         };
         entries.into_iter().find_map(|(kind, e)| match kind {
-            Ok(kind) if kind.is_dir() => self.find_in(&dir.join(e.file_name()), name, timed),
+            Ok(kind) if kind.is_dir() => self.find_in(&dir.join(e.file_name()), name, timed, anew),
             Ok(kind) if kind.is_file() && e.file_name() == name => Some(dir.join(name)),
             _ => None,
         })
