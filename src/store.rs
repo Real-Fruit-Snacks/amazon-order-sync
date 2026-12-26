@@ -135,6 +135,8 @@ struct CacheEntry {
 #[derive(Default)]
 struct ScanCache {
     files: IndexMap<PathBuf, CacheEntry>,
+    /// The product images that the entries were last given.
+    images: HashMap<String, String>,
     walked: usize,
     reparsed: usize,
 }
@@ -321,8 +323,11 @@ impl Store {
     }
 
     pub fn write_markdown_atomic(&self, path: &Path, content: &str) -> std::io::Result<()> {
+        let written = write_atomic(path, content.as_bytes(), true);
+        // Forget the old note after the write, so that no lookup during it can bring it back.
         self.listed_asins.lock().unwrap().remove(path);
-        write_atomic(path, content.as_bytes(), true)
+        self.scan.lock().unwrap().files.shift_remove(path);
+        written
     }
 
     // ------------------------------------------------------------------
@@ -945,18 +950,14 @@ impl Store {
     // Scan (per-file parse cache)
     // ------------------------------------------------------------------
 
-    pub fn invalidate_scan_cache(&self) {
-        self.scan.lock().unwrap().files.clear();
-    }
-
     #[cfg(test)]
     pub fn last_scan_stats(&self) -> (usize, usize) {
         let s = self.scan.lock().unwrap();
         (s.walked, s.reparsed)
     }
 
-    pub fn asset_images(&self) -> std::collections::HashMap<String, String> {
-        let mut map = std::collections::HashMap::new();
+    pub fn asset_images(&self) -> HashMap<String, String> {
+        let mut map = HashMap::new();
         let Ok(entries) = read_dir_sorted(&self.notes_path.join("Orders").join("assets")) else { return map };
         for e in entries {
             if !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
@@ -977,22 +978,25 @@ impl Store {
     }
 
     fn refresh_scan(&self, cache: &mut ScanCache) {
-        let files: Vec<PathBuf> = self
-            .walk_orders()
-            .into_iter()
-            .filter(|f| {
-                let n = file_name_str(f);
-                n.starts_with("Order-") && f.to_string_lossy().ends_with(".md")
-            })
-            .collect();
+        // The size and time come from the folder listing: on Windows that saves opening every note.
+        let mut files = self.walk_orders_with(|path, e| {
+            let name = file_name_str(&path);
+            (name.starts_with("Order-") && name.ends_with(".md")).then(|| (path, e.metadata()))
+        });
+        files.retain(Option::is_some);
         let images = self.asset_images();
         let image_for = |asin: &str| images.get(&notes::sanitize_id_str(asin)).cloned();
-        let mut seen = std::collections::HashSet::new();
+        if cache.images != images {
+            for it in cache.files.values_mut().filter_map(|e| e.parsed["items"].as_array_mut()).flatten() {
+                it["image"] = json!(it["asin"].as_str().and_then(image_for));
+            }
+        }
+        let mut seen = HashSet::new();
         let mut reparsed = 0;
-        for file in &files {
-            seen.insert(file.clone());
-            let Ok(md) = std::fs::metadata(file) else { continue };
-            let mt = mtime_ms(&md);
+        for (file, md) in files.iter().flatten() {
+            seen.insert(file);
+            let Ok(md) = md else { continue };
+            let mt = mtime_ms(md);
             if let Some(c) = cache.files.get(file) {
                 if c.mtime_ms == mt && c.size == md.len() {
                     continue;
@@ -1020,6 +1024,7 @@ impl Store {
         cache.files.retain(|k, _| seen.contains(k));
         cache.walked = files.len();
         cache.reparsed = reparsed;
+        cache.images = images;
     }
 
     /// The toolbar popup only needs the count and newest modification.

@@ -415,7 +415,6 @@ fn route(app: &App, req: &mut Req) -> Resp {
                     if changed {
                         store.write_markdown_atomic(&file, &updated).map_err(|e| e.to_string())?;
                     }
-                    store.invalidate_scan_cache();
                     Ok(Resp::json(200, &json!({ "success": true, "posted": posted })))
                 })();
                 r.unwrap_or_else(|e| {
@@ -447,7 +446,6 @@ fn route(app: &App, req: &mut Req) -> Resp {
                 return Ok(err(404, "Review block not found for ASIN"));
             };
             store.write_markdown_atomic(&file, &updated).map_err(|e| e.to_string())?;
-            store.invalidate_scan_cache();
             let name = notes::find_item_block(&updated, &safe)
                 .and_then(|loc| {
                     let block = &updated[loc.start..loc.end];
@@ -505,11 +503,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
             if req.content_type.to_lowercase().starts_with("text/csv") {
                 match req.body(MAX_IMPORT_BODY_BYTES) {
                     Body::TooLarge => err(413, "Payload too large"),
-                    Body::Text(t) => {
-                        let result = backfill::import_files(store, &[CsvFile { name: "upload.csv".into(), content: t }]);
-                        store.invalidate_scan_cache();
-                        Resp::json(200, &result)
-                    }
+                    Body::Text(t) => Resp::json(200, &backfill::import_files(store, &[CsvFile { name: "upload.csv".into(), content: t }])),
                 }
             } else {
                 with_json(req, MAX_IMPORT_BODY_BYTES, |payload| {
@@ -529,9 +523,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
                             content: f["content"].as_str().unwrap_or("").to_string(),
                         })
                         .collect();
-                    let result = backfill::import_files(store, &files);
-                    store.invalidate_scan_cache();
-                    Ok(Resp::json(200, &result))
+                    Ok(Resp::json(200, &backfill::import_files(store, &files)))
                 })
             }
         }
@@ -702,7 +694,6 @@ fn sync_order(app: &App, payload: &mut Value) -> Result<(), String> {
         payload["items"] = Value::Array(deduped);
     }
     app.store.process_payload(payload)?;
-    app.store.invalidate_scan_cache();
     if let Some(Value::Array(items)) = prop(payload, "items") {
         let voted: Vec<String> = items
             .iter()
@@ -907,7 +898,6 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     };
     let with_tone = notes::set_frontmatter_array_value(&updated, "tone", &safe, &tone).unwrap_or(updated);
     store.write_markdown_atomic(&file, &with_tone).map_err(|e| e.to_string())?;
-    store.invalidate_scan_cache();
     let model = match prop(payload, "model") {
         Some(Value::String(m)) if !js::trim(m).is_empty() => js::trim(m).to_string(),
         _ => store.gemini_model.clone(),
@@ -977,7 +967,6 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
     }
     if content != original {
         store.write_markdown_atomic(&file, &content).map_err(|e| e.to_string())?;
-        store.invalidate_scan_cache();
     }
     if reviewed {
         headless.clear_missing_review(&safe);
@@ -1074,11 +1063,12 @@ fn orders_route(app: &App) -> Resp {
             let order_id = o.get("orderId").cloned().unwrap_or(Value::Null);
             for it in o["items"].as_array_mut().into_iter().flatten() {
                 let a = asin_of(it);
-                if let Some((_, e)) = missing_state.iter().find(|(k, _)| *k == a) {
-                    if e.confirmed {
-                        it.as_object_mut().unwrap().insert("reviewMissing".into(), json!(true));
-                        missing_reviews.push(json!({ "asin": a, "name": it.get("name").cloned().unwrap_or(Value::Null), "orderId": order_id, "since": js::jnum(e.since) }));
-                    }
+                if let Some((_, e)) = missing_state.iter().find(|(k, e)| *k == a && e.confirmed) {
+                    it.as_object_mut().unwrap().insert("reviewMissing".into(), json!(true));
+                    missing_reviews.push(json!({ "asin": a, "name": it.get("name").cloned().unwrap_or(Value::Null), "orderId": order_id, "since": js::jnum(e.since) }));
+                } else {
+                    // The scan keeps these objects: take back what an earlier answer added.
+                    it.as_object_mut().unwrap().shift_remove("reviewMissing");
                 }
             }
         }

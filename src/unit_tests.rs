@@ -172,7 +172,6 @@ fn store_with(dir: &Path, extra: Value) -> Store {
 
 fn sync(store: &Store, mut payload: Value) {
     store.process_payload(&mut payload).unwrap();
-    store.invalidate_scan_cache();
 }
 
 /// A stand-in browser: sleeps (or exits with `exit`), on every OS.
@@ -786,11 +785,10 @@ fn a_change_during_other_lookups_is_found() {
 }
 
 /// Write a note's copy at `path`, with a review in it.
-fn copy_with_review(store: &Store, from: &Path, path: &Path, asin: &str, review: &str) {
+fn copy_with_review(from: &Path, path: &Path, asin: &str, review: &str) {
     let note = notes::update_review_block(&std::fs::read_to_string(from).unwrap(), asin, "Mine", review, Some(2.0)).unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, note).unwrap();
-    store.invalidate_scan_cache();
 }
 
 #[test]
@@ -808,7 +806,7 @@ fn a_sync_never_replaces_another_copy_of_a_note() {
     let old = t.path().join("Orders/Order-4-1.md");
     assert_eq!(store.find_order_file("4-1").as_deref(), Some(old.as_path()));
     let newer = t.path().join("Orders/2026/08-August/Order-4-1.md");
-    copy_with_review(&store, &old, &newer, asin, "Written on the other computer.");
+    copy_with_review(&old, &newer, asin, "Written on the other computer.");
     let before = std::fs::read_to_string(&old).unwrap();
     sync(&store, order("4-1", json!([widget(asin)])));
     assert!(std::fs::read_to_string(&newer).unwrap().contains("Written on the other computer."));
@@ -820,7 +818,7 @@ fn a_sync_never_replaces_another_copy_of_a_note() {
     std::fs::create_dir_all(first.parent().unwrap()).unwrap();
     std::fs::rename(t.path().join("Orders/Order-4-2.md"), &first).unwrap();
     let newer = t.path().join("Orders/2026/08-August/Order-4-2.md");
-    copy_with_review(&store, &first, &newer, asin, "Written on the other computer.");
+    copy_with_review(&first, &newer, asin, "Written on the other computer.");
     sync(&store, order("4-2", json!([widget(asin)])));
     assert!(std::fs::read_to_string(&newer).unwrap().contains("Written on the other computer."));
     assert!(first.is_file());
@@ -835,7 +833,7 @@ fn edits_go_to_the_notes_as_they_are_on_disk() {
     sync(&store, undated);
     let old = store.find_order_file("3-1").unwrap();
     let newer = t.path().join("Orders/2026/08-August/Order-3-1.md");
-    copy_with_review(&store, &old, &newer, "B0ONDISK01", "Restored from a backup.");
+    copy_with_review(&old, &newer, "B0ONDISK01", "Restored from a backup.");
     let (file, content) = store.review_note("B0ONDISK01", Some(&json!("3-1"))).unwrap();
     assert_eq!(file, newer, "an edit goes to the copy that the review form reads");
     assert!(content.contains("Restored from a backup."));
@@ -882,6 +880,91 @@ fn a_note_edited_while_a_draft_is_written_keeps_the_edit() {
     http::regenerate(&store, &json!({ "asin": "B0MEANWH01", "orderId": "2-1", "rating": 1 })).unwrap();
     let after = std::fs::read_to_string(&file).unwrap();
     assert!(after.contains("Saved during a regenerate.") && after.contains("**Rating:** 1\n**Title:** T\n**Review:** B"), "{}", after);
+}
+
+/// The app's web server on a free port, without the parts that need a browser.
+struct Site {
+    app: Arc<http::App>,
+    server: Arc<tiny_http::Server>,
+    url: String,
+}
+
+impl Site {
+    fn new(dir: &Path, extra: Value) -> Site {
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let port = server.server_addr().to_ip().unwrap().port();
+        let app = Arc::new(http::App {
+            store: Arc::new(store_with(dir, extra)),
+            headless: Headless::new_for_tests(dir.to_path_buf(), false, "", false, dir.join("profile")),
+            port,
+            bound_port: std::sync::atomic::AtomicU16::new(port),
+            on_shutdown: Arc::new(|| {}),
+        });
+        let (a, s) = (Arc::clone(&app), Arc::clone(&server));
+        std::thread::spawn(move || http::serve(a, s));
+        Site { app, server, url: format!("http://127.0.0.1:{}", port) }
+    }
+    fn get(&self, path: &str) -> Value {
+        js::json_parse(&store::agent(Duration::from_secs(30)).get(&format!("{}{}", self.url, path)).call().unwrap().into_string().unwrap())
+            .unwrap()
+    }
+    fn post(&self, path: &str, body: Value) -> u16 {
+        match store::agent(Duration::from_secs(30)).post(&format!("{}{}", self.url, path)).send_string(&js::stringify(&body)) {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(code, _)) => code,
+            Err(e) => panic!("{}", e),
+        }
+    }
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        self.server.unblock();
+    }
+}
+
+#[test]
+fn a_saved_note_is_read_again_and_the_others_are_kept() {
+    let t = TempDir::new("kept");
+    let site = Site::new(t.path(), json!({}));
+    let store = &site.app.store;
+    for (id, asin) in [("7-1", "B0KEPT0001"), ("7-2", "B0KEPT0002"), ("7-3", "B0KEPT0001")] {
+        assert_eq!(site.post("/api/sync", order(id, json!([widget(asin)]))), 200);
+    }
+    let items = || -> Vec<Value> {
+        let mut orders = site.get("/api/orders")["orders"].as_array().unwrap().clone();
+        orders.sort_by_key(|o| o["orderId"].as_str().unwrap().to_string());
+        orders.iter().map(|o| o["items"][0].clone()).collect()
+    };
+    items();
+    assert_eq!(store.last_scan_stats(), (3, 3));
+
+    // Ticking the box changes neither the note's size nor, here, its time.
+    let file = store.find_order_file("7-2").unwrap();
+    let before = std::fs::metadata(&file).unwrap();
+    assert_eq!(site.post("/api/mark-posted", json!({ "asin": "B0KEPT0002", "orderId": "7-2", "posted": true })), 200);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(before.modified().unwrap()).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), before.len());
+    assert_eq!(items()[1]["posted"], true);
+    assert_eq!(store.last_scan_stats(), (3, 1), "only the saved note is read again");
+
+    // A picture that arrives later, or goes, shows in every note with that product.
+    let picture = t.path().join("Orders/assets/B0KEPT0001.png");
+    std::fs::create_dir_all(picture.parent().unwrap()).unwrap();
+    std::fs::write(&picture, "x").unwrap();
+    let images = |items: Vec<Value>| items.iter().map(|i| i["image"].clone()).collect::<Vec<_>>();
+    assert_eq!(images(items()), [json!("assets/B0KEPT0001.png"), Value::Null, json!("assets/B0KEPT0001.png")]);
+    std::fs::remove_file(&picture).unwrap();
+    assert_eq!(images(items()), [Value::Null, Value::Null, Value::Null]);
+    assert_eq!(store.last_scan_stats(), (3, 0));
+
+    // A dismissed warning does not come back from the kept notes.
+    for _ in 0..2 {
+        site.app.headless.record_missing_sighting("B0KEPT0002", "Widget");
+    }
+    assert_eq!(items()[1]["reviewMissing"], true);
+    assert_eq!(site.post("/api/dismiss-missing", json!({ "asin": "B0KEPT0002" })), 200);
+    assert_eq!(items()[1].get("reviewMissing"), None);
 }
 
 #[test]
@@ -1266,7 +1349,6 @@ fn drafts_from_an_earlier_version_count_as_unedited_once() {
         sync(&store, order(id, json!([widget(asin)])));
         let note = notes::update_review_block(&note_text(&store, id), asin, "T", text, Some(4.0)).unwrap();
         store.write_markdown_atomic(&store.find_order_file(id).unwrap(), &notes::set_checkbox(&note, asin, posted).0).unwrap();
-        store.invalidate_scan_cache();
     };
     write("9-1", "B0EARLIER1", "Written by an earlier version.", false);
     write("9-2", "B0EARLIER2", "Already posted.", true);
@@ -1373,7 +1455,7 @@ fn a_first_failed_request_does_not_make_own_reviews_unedited() {
     let mock = Mock::new(|_, _, _| json_reply(400, json!({})));
     let store = drafting_store(t.path(), &mock);
     sync(&store_with(t.path(), json!({})), order("6-6", json!([widget("B0RECORD06")])));
-    copy_with_review(&store, &store.find_order_file("6-6").unwrap(), &store.find_order_file("6-6").unwrap(), "B0RECORD06", "By hand.");
+    copy_with_review(&store.find_order_file("6-6").unwrap(), &store.find_order_file("6-6").unwrap(), "B0RECORD06", "By hand.");
     store.record_earlier_drafts();
     sync(&store, order("6-7", json!([widget("B0RECORD07")])));
     assert_eq!(mock.count(), 1);
@@ -1389,7 +1471,7 @@ fn the_first_start_reads_every_note_that_the_form_reads() {
     sync(&store, order("6-8", json!([widget("B0RECORD08")])));
     let file = store.find_order_file("6-8").unwrap();
     let renamed = t.path().join("Orders/Desk lamp.md");
-    copy_with_review(&store, &file, &renamed, "B0RECORD08", "Written by an earlier version.");
+    copy_with_review(&file, &renamed, "B0RECORD08", "Written by an earlier version.");
     std::fs::remove_file(&file).unwrap();
     std::fs::write(t.path().join(".gemini-usage.json"), "{\"day\":\"2026-01-01\",\"used\":1}\n").unwrap();
     store.record_earlier_drafts();
