@@ -825,8 +825,8 @@ impl Store {
         }
 
         // Images and drafts take time. When the note was saved in the dashboard, in an editor or
-        // by another computer meanwhile, was moved or has only now arrived, start again from what
-        // it says now.
+        // by another computer meanwhile, or has only now arrived, start again from what it says
+        // now. It may have moved to another folder.
         let editing = self.edit();
         let now = find();
         if only_new && now.is_some() {
@@ -834,7 +834,7 @@ impl Store {
         }
         let changed = match &now {
             // Another program may have it open, perhaps to change it. The next sync tries again.
-            Some(file) => now != existing_file || read_text(file).map_err(|e| io_msg(&e))? != existing,
+            Some(file) => read_text(file).map_err(|e| io_msg(&e))? != existing,
             // It is in no folder any more: what was read a moment ago is all there is of it.
             None => false,
         };

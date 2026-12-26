@@ -130,6 +130,40 @@ fn a_review_whose_product_is_no_longer_listed_stays() {
 }
 
 #[test]
+fn words_between_two_products_that_grew_together_stay() {
+    for with_heading in [true, false] {
+        let v = Vault::written("together");
+        let header = format!("{}\n", notes::REVIEW_HEADER);
+        v.edit(|t| t.replacen(&header, &format!("{}So far so good.\n", header), 1));
+        // From the first link to the heading of the second product, and the heading of the first
+        // review: its words now stand above the review of the second product.
+        v.edit(|t| {
+            let end = t.find("### Bulb").unwrap() + "### Bulb".len();
+            format!("{}{}", &t[..t.find("[✍️").unwrap()], &t[end..]).replacen(&header, "", 1)
+        });
+        if !with_heading {
+            v.edit(|t| without(t, "### Lamp"));
+        }
+        let before = v.text();
+        assert!(before.contains("So far so good."));
+        assert_ne!(v.sync(), 200);
+        assert_eq!(v.text(), before);
+    }
+}
+
+#[test]
+fn products_in_another_order_without_links_are_not_guessed() {
+    let v = Vault::written("swapped");
+    v.edit(|t| {
+        let (lamp, bulb) = (t.find("### Lamp").unwrap(), t.find("### Bulb").unwrap());
+        without(&format!("{}{}\n{}", &t[..lamp], &t[bulb..], &t[lamp..bulb]), r"\[.*create-review")
+    });
+    let before = v.text();
+    assert_ne!(v.sync(), 200, "the headings say that the first review is of the second product");
+    assert_eq!(v.text(), before);
+}
+
+#[test]
 fn a_review_that_may_be_of_two_products_is_not_shown() {
     let v = Vault::written("mixed");
     // From the first checkbox to the heading of the second review.
@@ -175,7 +209,11 @@ fn a_checkbox_line_in_the_words_does_not_end_a_review() {
 
 #[test]
 fn only_the_checkbox_line_ends_a_review() {
-    for words in ["First.\nPosted to Amazon? No, still testing.\nLast.", "First.\n- Not [x] Posted to Amazon? yet\nLast."] {
+    for words in [
+        "First.\nPosted to Amazon? No, still testing.\nLast.",
+        "First.\n- Not [x] Posted to Amazon? yet\nLast.",
+        "First.\n- [x] The list says: Posted to Amazon? Yes\nLast.",
+    ] {
         let v = Vault::new("asked");
         v.edit(|t| t.replacen(notes::PLACEHOLDER, &format!("**Rating:** 4\n**Title:** Mine\n**Review:** {}", words), 1));
         for _ in 0..2 {
