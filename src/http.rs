@@ -1123,6 +1123,9 @@ fn orders_route(app: &App) -> Resp {
     out.insert("headless".into(), headless.meta());
     out.insert("priceDrops".into(), Value::Array(price_drops));
     out.insert("missingReviews".into(), Value::Array(missing_reviews));
+    if store.marketplace != crate::config::MARKETPLACES[0] {
+        out.insert("marketplace".into(), json!(store.marketplace));
+    }
     if let Some(why) = record.problem {
         out.insert("draftProblem".into(), json!(why));
     }

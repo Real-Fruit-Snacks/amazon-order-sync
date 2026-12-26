@@ -1743,7 +1743,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
 
   if (item.asin) {
     const reviewLink = el('a', 'btn', 'Leave review on Amazon');
-    reviewLink.href = 'https://www.amazon.com/review/create-review?asin=' +
+    reviewLink.href = 'https://www.' + (state.data.marketplace || 'amazon.com') + '/review/create-review?asin=' +
       encodeURIComponent(item.asin);
     reviewLink.target = '_blank';
     reviewLink.rel = 'noopener noreferrer';

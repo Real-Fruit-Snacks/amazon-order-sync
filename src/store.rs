@@ -194,6 +194,7 @@ pub struct Store {
     pub gemini_temperature: f64,
     pub style_exemplars: bool,
     pub gemini_endpoint: gemini::Endpoint,
+    pub marketplace: String,
     exemplar_cache: Mutex<Option<(i64, Vec<Exemplar>)>>,
     scan: Mutex<ScanCache>,
     pub finder: NoteFinder,
@@ -232,6 +233,7 @@ impl Store {
             gemini_temperature: cfg.gemini_temperature,
             style_exemplars: cfg.style_exemplars,
             gemini_endpoint: gemini::Endpoint::from_env(),
+            marketplace: cfg.marketplace.clone(),
             exemplar_cache: Mutex::new(None),
             scan: Mutex::new(ScanCache::default()),
             finder: NoteFinder::default(),
@@ -872,7 +874,7 @@ impl Store {
         // moving a note into its new month failed.
         let depth =
             target.parent().and_then(|dir| dir.strip_prefix(self.vault_path("Orders")).ok()).map_or(0, |rel| rel.components().count());
-        let content = notes::build_note(payload, &extras, depth);
+        let content = notes::build_note(payload, &extras, depth, &self.marketplace);
         self.write_markdown_atomic(&target, &content).map_err(|e| io_msg(&e))
     }
 

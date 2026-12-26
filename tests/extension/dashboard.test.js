@@ -71,6 +71,14 @@ const press = async (card, name) => {
     await settle();
 };
 
+test('the review link opens the configured store', { skip: SKIP }, async () => {
+    for (const [more, host] of [[{}, 'www.amazon.com'], [{ marketplace: 'amazon.co.uk' }, 'www.amazon.co.uk']]) {
+        const { cards: [card] } = await reviews([draft('B0FAKE0000')], { more });
+        const link = [...card.querySelectorAll('a')].find(a => a.textContent === 'Leave review on Amazon');
+        assert.equal(link.href, `https://${host}/review/create-review?asin=B0FAKE0000`);
+    }
+});
+
 test('a draft without a rating shows no stars and saves none', { skip: SKIP }, async () => {
     const { cards: [card], sent, errors } = await reviews([draft('B0FAKE0001')]);
     assert.deepEqual([lit(card), checked(card)], [0, 0]);

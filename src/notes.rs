@@ -452,8 +452,9 @@ fn nullish(v: &Option<Value>) -> bool {
     matches!(v, None | Some(Value::Null))
 }
 
-/// `depth` counts the directories between this file and the Orders root.
-pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize) -> String {
+/// `depth` counts the directories between this file and the Orders root. `marketplace` is the
+/// Amazon store that the review links open.
+pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize, marketplace: &str) -> String {
     let empty = Vec::new();
     let items = match prop(payload, "items") {
         Some(Value::Array(a)) => a,
@@ -499,12 +500,13 @@ pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize) -> String
         }
         let review = extra.review.clone().unwrap_or_else(|| PLACEHOLDER.to_string());
         items_content.push_str(&format!(
-            "\n### {}\n\n![image]({})\n\n#### Features\n{}\n\n{}\n{}(https://www.amazon.com/review/create-review?asin={})\n\n{}\n- [{}] Posted to Amazon?\n\n---\n",
+            "\n### {}\n\n![image]({})\n\n#### Features\n{}\n\n{}\n{}(https://www.{}/review/create-review?asin={})\n\n{}\n- [{}] Posted to Amazon?\n\n---\n",
             to_str(prop(item, "name")),
             href,
             to_str(prop(item, "features")),
             REVIEW_HEADER,
             REVIEW_LINK,
+            marketplace,
             to_str(prop(item, "asin")),
             review,
             if posted { "x" } else { " " },

@@ -67,7 +67,7 @@ run with mode `0600`.
 | `autoSyncEnabled`       | Optional. Enable scheduled headless auto-sync. Default `false`.          |
 | `autoSyncIntervalHours` | Optional. Positive int, hours between headless syncs. Default `24`.      |
 | `browserPath`           | Optional. Explicit browser binary; empty = autodetect on `PATH`.         |
-| `marketplace`           | Optional. The Amazon store that scheduled syncs, review checks and **Set up login** open: `amazon.com`, `amazon.co.uk`, `amazon.de`, `amazon.ca`, `amazon.fr`, `amazon.it`, `amazon.es`, `amazon.co.jp` or `amazon.com.au`. Default `amazon.com`. After changing it, run **Set up login** once for that store. A sync you start from the extension uses the store you have open. |
+| `marketplace`           | Optional. The Amazon store that scheduled syncs, review checks and **Set up login** open: `amazon.com`, `amazon.co.uk`, `amazon.de`, `amazon.ca`, `amazon.fr`, `amazon.it`, `amazon.es`, `amazon.co.jp` or `amazon.com.au`. Default `amazon.com`. After changing it, run **Set up login** once for that store. The review links in the dashboard, in the tray menu and in notes written from then on open it too. A sync you start from the extension uses the store you have open. |
 | `notificationsEnabled`  | Optional. Desktop notifications via `notify-send`. Default `true`.      |
 | `reviewCheckIntervalDays` | Optional. Days between helpful-vote/review checks. Default `7`.        |
 | `reviewCutoffDays`        | Optional. Unposted items from orders older than this are flagged `beyondCutoff`, hidden in Reviews behind a **SHOW OLDER** chip, and skipped by the review-check queue (posted items are unaffected). Default `60`; `0` disables. |

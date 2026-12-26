@@ -262,6 +262,7 @@ fn t02_build_note_derives_assets_path() {
                 "image": "https://m.media-amazon.com/images/I/abc.jpg?_AC_SL1500_" }] }),
         &[],
         2,
+        "amazon.com",
     );
     assert!(note.contains("![image](../../assets/B0-ABC123.jpg)"), "{}", note);
     assert!(note.contains("asin: [\"B0-ABC123\"]"));
@@ -272,9 +273,9 @@ fn cached_images_follow_the_note_directory_only() {
     let payload = order("111-1234567-1234567", json!([{"asin":"B0TEST0001","name":"Lamp"}]));
     let picture = |url: &str| notes::ItemExtra { image: Some(Value::String(url.into())), ..Default::default() };
     for (depth, prefix) in [(0, ""), (1, "../"), (2, "../../")] {
-        let note = notes::build_note(&payload, &[picture("assets/B0TEST0001.png")], depth);
+        let note = notes::build_note(&payload, &[picture("assets/B0TEST0001.png")], depth, "amazon.com");
         assert!(note.contains(&format!("![image]({prefix}assets/B0TEST0001.png)")));
-        let remote = notes::build_note(&payload, &[picture("https://example.org/assets/lamp.png")], depth);
+        let remote = notes::build_note(&payload, &[picture("https://example.org/assets/lamp.png")], depth, "amazon.com");
         assert!(remote.contains("![image](https://example.org/assets/lamp.png)"));
     }
 }
@@ -355,7 +356,12 @@ fn t31_t40_aligned_arrays_keep_empty_entries() {
 #[test]
 fn t56_bracket_inside_a_quoted_value() {
     let w = |asin: &str, brand: &str| json!({ "asin": asin, "name": "W", "brand": brand, "current_price": "$10.00", "link": "", "features": "- f", "image": "" });
-    let note = notes::build_note(&order("111-2222222-3333333", json!([w("B0BRACKET1", "Foo]Bar"), w("B0BRACKET2", "Acme")])), &[], 2);
+    let note = notes::build_note(
+        &order("111-2222222-3333333", json!([w("B0BRACKET1", "Foo]Bar"), w("B0BRACKET2", "Acme")])),
+        &[],
+        2,
+        "amazon.com",
+    );
     assert!(note.contains("brand: [\"Foo]Bar\", \"Acme\"]"));
     let p = notes::parse_note(&note, "", 0.0, &|_| None).unwrap().order;
     assert_eq!(p["items"][0]["brand"], "Foo]Bar");
@@ -1105,6 +1111,21 @@ fn changes_made_at_the_same_moment_all_stay() {
             assert_eq!(item["reviewText"], words.as_str(), "{}, round {}", item["asin"], round);
         }
     }
+}
+
+#[test]
+fn review_links_open_the_configured_store() {
+    let t = TempDir::new("links");
+    let site = Site::new(t.path(), json!({ "marketplace": "amazon.de" }));
+    assert_eq!(site.post("/api/sync", order("9-5", json!([widget("B0LINKS001")]))), 200);
+    assert!(note_text(&site.app.store, "9-5")
+        .contains("[✍️ Leave a Review on Amazon](https://www.amazon.de/review/create-review?asin=B0LINKS001)"));
+    assert_eq!(site.get("/api/orders")["marketplace"], "amazon.de");
+    let site = Site::new(t.path(), json!({}));
+    assert_eq!(site.get("/api/orders").get("marketplace"), None);
+    // The next sync brings an earlier link up to date and keeps the note otherwise.
+    assert_eq!(site.post("/api/sync", order("9-5", json!([widget("B0LINKS001")]))), 200);
+    assert!(note_text(&site.app.store, "9-5").contains("(https://www.amazon.com/review/create-review?asin=B0LINKS001)"));
 }
 
 #[test]
