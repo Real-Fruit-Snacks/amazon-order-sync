@@ -6,6 +6,7 @@
 mod backfill;
 mod config;
 mod daemon;
+mod folders;
 mod gemini;
 mod headless;
 mod http;

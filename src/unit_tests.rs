@@ -652,6 +652,139 @@ fn note_lookups_follow_edits_moves_and_deletions() {
     assert_eq!(names("B0LOOKUP03"), [""; 0]);
 }
 
+/// Folders are remembered only after they were left alone for 2 seconds.
+fn let_folders_settle() {
+    std::thread::sleep(Duration::from_millis(2_100));
+}
+
+#[test]
+fn an_order_lookup_always_agrees_with_a_full_walk() {
+    let t = TempDir::new("finder");
+    let store = store_with(t.path(), json!({}));
+    let orders = t.path().join("Orders");
+    let month = |n: usize| orders.join(format!("{}/{:02}-Month", 2020 + n / 12, n % 12 + 1));
+    let note = |dir: &Path, id: usize| dir.join(format!("Order-{}.md", id));
+    let put = |file: &Path| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    };
+    for id in 0..72 {
+        put(&note(&month(id % 24), id));
+    }
+    put(&orders.join("assets/B0FINDER01.jpg"));
+    let agree = |step: &str| {
+        let all = store.walk_orders();
+        for id in (0..18).chain([33, 34, 40, 64]).chain(240..247) {
+            let name = format!("Order-{}.md", id);
+            let first = all.iter().find(|f| f.file_name().unwrap() == name.as_str());
+            assert_eq!(store.find_order_file(&id.to_string()).as_ref(), first, "{}, order {}", step, id);
+        }
+    };
+    let find = |id: usize| store.find_order_file(&id.to_string());
+    let remember = || {
+        let_folders_settle();
+        store.finder.listed.store(0, Ordering::SeqCst);
+        assert_eq!(find(999), None);
+        let all = store.finder.listed.swap(0, Ordering::SeqCst);
+        assert_eq!(find(999), None);
+        // On Windows only the top folder and the two years are listed again.
+        assert_eq!(store.finder.listed.load(Ordering::SeqCst), if cfg!(windows) { 3 } else { all });
+    };
+
+    // Each change goes to a folder that was remembered until now.
+    remember();
+    std::fs::rename(note(&month(0), 0), note(&month(1), 0)).unwrap();
+    agree("a note moved to another month");
+    std::fs::remove_file(note(&month(2), 2)).unwrap();
+    agree("a note deleted");
+    put(&note(&month(4), 3));
+    agree("a second copy in a later month");
+    put(&note(&month(5), 6));
+    agree("a second copy in an earlier month");
+    std::fs::rename(note(&month(7), 7), note(&month(7), 240)).unwrap();
+    agree("a note given another order's name");
+    put(&note(&month(8).join("from the other computer"), 241));
+    agree("a new folder inside a month");
+    std::fs::rename(month(9), month(8).join("moved")).unwrap();
+    agree("a month moved into another");
+    std::fs::rename(month(10), orders.join("2020/October")).unwrap();
+    agree("a month renamed");
+    std::fs::remove_dir_all(month(11)).unwrap();
+    agree("a month deleted");
+    put(&note(&orders.join("2031/01-Month"), 242));
+    agree("a new year");
+    std::fs::remove_file(note(&month(12), 12)).unwrap();
+    std::fs::create_dir(note(&month(12), 12)).unwrap();
+    agree("a folder named like a note");
+    put(&note(&note(&month(12), 12), 243));
+    agree("a note in that folder");
+    put(&month(13).join("ORDER-244.MD"));
+    agree("a name in capitals");
+
+    // The same again, with each folder's date put back as copy programs do.
+    std::fs::remove_dir_all(orders.join("2031")).unwrap();
+    std::fs::remove_dir_all(month(8)).unwrap();
+    std::fs::remove_dir_all(note(&month(12), 12)).unwrap();
+    remember();
+    let quietly = |dir: PathBuf, change: &dyn Fn(&Path)| {
+        let date = std::fs::metadata(&dir).unwrap().modified().unwrap();
+        change(&dir);
+        set_date(&dir, date);
+        assert_eq!(std::fs::metadata(&dir).unwrap().modified().unwrap(), date);
+    };
+    quietly(month(14), &|dir| put(&note(&dir.join("copy"), 245)));
+    agree("a new folder, date put back");
+    quietly(month(15), &|dir| std::fs::rename(month(16), dir.join("moved")).unwrap());
+    agree("a month moved in, date put back");
+    quietly(month(17), &|dir| put(&note(dir, 246)));
+    agree("a new note, date put back");
+}
+
+/// Set a folder's modified date, as a program that copies folders with their dates does.
+fn set_date(dir: &Path, date: std::time::SystemTime) {
+    let mut open = std::fs::File::options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS, without which Windows opens no folder.
+        open.access_mode(0x100).custom_flags(0x0200_0000);
+    }
+    #[cfg(unix)]
+    open.read(true);
+    open.open(dir).unwrap().set_modified(date).unwrap();
+}
+
+#[test]
+fn a_change_during_other_lookups_is_found() {
+    let t = TempDir::new("busy");
+    let store = Arc::new(store_with(t.path(), json!({})));
+    let months: Vec<PathBuf> = (0..40).map(|n| t.path().join(format!("Orders/2026/{}", n))).collect();
+    for month in &months {
+        std::fs::create_dir_all(month).unwrap();
+    }
+    let_folders_settle();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lookups: Vec<_> = (0..2)
+        .map(|_| {
+            let (store, done) = (Arc::clone(&store), Arc::clone(&done));
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    assert_eq!(store.find_order_file("none"), None);
+                }
+            })
+        })
+        .collect();
+    // Each month changes for the first time while the others may be listing it.
+    for (n, month) in months.iter().enumerate() {
+        let file = month.join("new").join(format!("Order-{}.md", n));
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(store.find_order_file(&n.to_string()), Some(file));
+    }
+    done.store(true, Ordering::SeqCst);
+    lookups.into_iter().for_each(|l| l.join().unwrap());
+}
+
 /// Write a note's copy at `path`, with a review in it.
 fn copy_with_review(store: &Store, from: &Path, path: &Path, asin: &str, review: &str) {
     let note = notes::update_review_block(&std::fs::read_to_string(from).unwrap(), asin, "Mine", review, Some(2.0)).unwrap();

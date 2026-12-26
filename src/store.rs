@@ -3,6 +3,7 @@
 //! cache, and the sync write path (createOrUpdateOrder).
 
 use crate::config::Config;
+use crate::folders::NoteFinder;
 use crate::gemini::{self, Draft, ReviewItem};
 use crate::js::{self, to_str, to_str_or_empty};
 use crate::jsdate;
@@ -193,6 +194,7 @@ pub struct Store {
     pub gemini_endpoint: gemini::Endpoint,
     exemplar_cache: Mutex<Option<(i64, Vec<Exemplar>)>>,
     scan: Mutex<ScanCache>,
+    pub finder: NoteFinder,
     listed_asins: Mutex<HashMap<PathBuf, ListedAsins>>,
     /// Why the last draft could not be recorded, while that is so.
     draft_failure: Mutex<Option<String>>,
@@ -229,6 +231,7 @@ impl Store {
             gemini_endpoint: gemini::Endpoint::from_env(),
             exemplar_cache: Mutex::new(None),
             scan: Mutex::new(ScanCache::default()),
+            finder: NoteFinder::default(),
             listed_asins: Mutex::new(HashMap::new()),
             draft_failure: Mutex::new(None),
         }
@@ -278,8 +281,7 @@ impl Store {
     /// Always from the folders as they are now, never from memory: the note is about to be
     /// written, and another computer or a restored backup can add a second copy at any time.
     pub fn find_order_file(&self, order_id: &str) -> Option<PathBuf> {
-        let target = format!("Order-{}.md", order_id);
-        self.walk_orders().into_iter().find(|f| file_name_str(f) == target)
+        self.finder.find(&self.notes_path.join("Orders"), &format!("Order-{}.md", order_id))
     }
 
     /// The notes that may hold `asin`, in walk order. Only notes whose size or time is new are
