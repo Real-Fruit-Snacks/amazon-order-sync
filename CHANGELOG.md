@@ -3,6 +3,18 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Looking up notes is faster, and a sync keeps more of what you type or change in a note.
+
+- Checks and imports are faster with thousands of notes on an NTFS drive. In a test with 5,000 notes, 100 new orders took 2 to 5 seconds instead of 10 to 11. Saving a review no longer makes the dashboard read every note again.
+- A review is kept at the next sync wherever you type it in its section, and also when you deleted its checkbox or its link.
+- Stars, votes, tone, brand and price are kept when an editor rewrites a note's lists line by line. Names keep their apostrophes, as in Levi's.
+- Lines in a review that start with `- [` or `---` no longer cut it off in the dashboard.
+- Saves made at the same moment no longer undo each other. **Regenerate** leaves a review alone that changed while the draft was being written.
+- Review links in notes, the dashboard and the tray open the Amazon store from your settings.
+- If your sync program keeps a second copy of the draft record, the app reads both.
+
 ## [3.2.0] — 2026-12-25
 
 Your own words stay yours: a sync no longer overwrites a note you saved while it was waiting, and the extension fills Amazon's review form only from text you have changed.
