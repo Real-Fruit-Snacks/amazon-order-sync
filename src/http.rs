@@ -801,7 +801,7 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     let Some(section) = layout.of(&safe).filter(|section| section.has_review()) else {
         return Ok(err(404, NOT_IN_NOTE));
     };
-    let state = |section: &Section| section.review().to_string();
+    let state = |section: &Section| (section.review().to_string(), section.posted);
     let replaced = state(section);
     let name = if section.name.is_empty() { &safe } else { section.name };
     let features = section.features;

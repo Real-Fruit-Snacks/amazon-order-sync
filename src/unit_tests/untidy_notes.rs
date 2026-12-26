@@ -373,6 +373,25 @@ fn a_draft_of_3_2_0_still_counts_as_unedited() {
     assert_eq!(offered(&store, A)["text"], "Good:\n--- Fit ---\nToo wide for me.");
 }
 
+#[test]
+fn a_review_posted_during_a_regenerate_stays() {
+    let t = TempDir::new("posted");
+    let bare = store_with(t.path(), json!({}));
+    sync(&bare, order("7-3", json!([widget(A)])));
+    let file = bare.find_order_file("7-3").unwrap();
+    let own = notes::update_review_block(&store::read_text(&file).unwrap(), A, "Mine", "My own words.", Some(3.0)).unwrap();
+    bare.write_markdown_atomic(&file, &own).unwrap();
+    let note = file.clone();
+    let mock = Mock::new(move |_, _, _| {
+        std::fs::write(&note, notes::set_checkbox(&std::fs::read_to_string(&note).unwrap(), A, true).0).unwrap();
+        draft_reply("T", "From Gemini.")
+    });
+    let store = drafting_store(t.path(), &mock);
+    assert_eq!(http::regenerate(&store, &json!({ "asin": A, "orderId": "7-3" })).unwrap().status, 409);
+    let text = store::read_text(&file).unwrap();
+    assert!(text.contains("My own words.") && text.contains("- [x] Posted to Amazon?"), "{}", text);
+}
+
 /// A line of a note, and what it is.
 type Line = (String, String);
 
