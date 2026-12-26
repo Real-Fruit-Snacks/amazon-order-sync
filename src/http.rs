@@ -408,6 +408,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
                         return Ok(err(400, "Invalid asin"));
                     }
                     let posted = prop(&payload, "posted") == Some(&Value::Bool(true));
+                    let _editing = store.edit();
                     let Some((file, content)) = store.review_note(&safe, prop(&payload, "orderId")) else {
                         return Ok(err(404, "ASIN not found in any order note"));
                     };
@@ -439,6 +440,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
                 Ok(r) => r,
                 Err(resp) => return Ok(resp),
             };
+            let editing = store.edit();
             let Some((file, content)) = store.review_note(&safe, prop(&payload, "orderId")) else {
                 return Ok(err(404, "ASIN not found in any order note"));
             };
@@ -446,6 +448,7 @@ fn route(app: &App, req: &mut Req) -> Resp {
                 return Ok(err(404, "Review block not found for ASIN"));
             };
             store.write_markdown_atomic(&file, &updated).map_err(|e| e.to_string())?;
+            drop(editing);
             let name = notes::find_item_block(&updated, &safe)
                 .and_then(|loc| {
                     let block = &updated[loc.start..loc.end];
@@ -818,6 +821,7 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
         return Ok(err(404, "Review block not found for ASIN"));
     };
     let block = &content[loc.start..loc.end];
+    let replaced = notes::existing_review(block);
     let name = js::find(js::re(r"^###\s+(.+)$", "m"), block)
         .map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string())
         .unwrap_or_else(|| safe.clone());
@@ -888,10 +892,16 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
         title = json!(t);
         text = json!(x);
     }
-    // The draft took time: put it into the note as it is now, not as it was.
+    // The draft took time: put it into the note as it is now, not as it was, and leave words alone
+    // that were written meanwhile.
+    let _editing = store.edit();
     let Some((file, content)) = store.review_note(&safe, prop(payload, "orderId")) else {
         return Ok(err(404, "ASIN not found in any order note"));
     };
+    let now = notes::find_item_block(&content, &safe).and_then(|loc| notes::existing_review(&content[loc.start..loc.end]));
+    if now != replaced {
+        return Ok(err(409, "This review changed while the draft was being written, so it was kept. Regenerate it again to replace it."));
+    }
     let Some(updated) = notes::update_review_block(&content, &safe, &to_str_or_empty(Some(&title)), &to_str_or_empty(Some(&text)), rating)
     else {
         return Ok(err(500, "Failed to update review block"));
@@ -952,9 +962,12 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
         Ok(r) => r,
         Err(resp) => return Ok(resp),
     };
-    let Some((file, original)) = store.find_latest_note_with_asin(&safe) else {
+    let Some((file, _)) = store.find_latest_note_with_asin(&safe) else {
         return Ok(err(404, "ASIN not found in any order note"));
     };
+    // The search reads every note, and nobody's save should wait for that.
+    let editing = store.edit();
+    let original = store::read_text(&file).map_err(|e| e.to_string())?;
     let mut content = original.clone();
     if reviewed {
         let Some(updated) = notes::update_review_block(&original, &safe, title.unwrap_or(""), text.unwrap_or(""), rating) else {
@@ -968,6 +981,7 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
     if content != original {
         store.write_markdown_atomic(&file, &content).map_err(|e| e.to_string())?;
     }
+    drop(editing);
     if reviewed {
         headless.clear_missing_review(&safe);
     } else if let Some(parsed) = notes::parse_note(&content, "", 0.0, &|_| None) {

@@ -994,6 +994,120 @@ fn an_import_leaves_known_orders_alone() {
 }
 
 #[test]
+fn a_regenerated_draft_leaves_words_written_meanwhile() {
+    let t = TempDir::new("regen");
+    let bare = store_with(t.path(), json!({}));
+    sync(&bare, order("2-2", json!([widget("B0REGEN001")])));
+    let file = bare.find_order_file("2-2").unwrap();
+    let note = file.clone();
+    let mock = Mock::new(move |n, _, _| {
+        if n == 0 {
+            let text = std::fs::read_to_string(&note).unwrap();
+            std::fs::write(&note, notes::update_review_block(&text, "B0REGEN001", "Mine", "My own words.", None).unwrap()).unwrap();
+        }
+        draft_reply("T", "From Gemini.")
+    });
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
+    store.gemini_endpoint = patient_endpoint(&mock.url);
+    let regenerate = || http::regenerate(&store, &json!({ "asin": "B0REGEN001", "orderId": "2-2", "rating": 3 })).unwrap();
+    let reply = regenerate();
+    assert_eq!(reply.status, 409);
+    assert!(String::from_utf8_lossy(&reply.body).contains("changed while the draft was being written"));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("**Review:** My own words."));
+    assert_eq!(regenerate().status, 200, "asked again, it replaces them");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("**Review:** From Gemini."));
+}
+
+/// A note that another program has open and is changing when the sync comes back to it.
+#[cfg(windows)]
+#[test]
+fn a_note_that_cannot_be_read_again_is_not_overwritten() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = TempDir::new("held");
+    let bare = store_with(t.path(), json!({}));
+    sync(&bare, order("2-3", json!([widget("B0HELD0001")])));
+    let file = bare.find_order_file("2-3").unwrap();
+    let held = Arc::new(Mutex::new(None));
+    let (note, hold) = (file.clone(), Arc::clone(&held));
+    let mock = Mock::new(move |_, _, _| {
+        let text = std::fs::read_to_string(&note).unwrap();
+        let own = notes::update_review_block(&text, "B0HELD0001", "Mine", "Typed in an editor.", None).unwrap();
+        std::fs::write(&note, own).unwrap();
+        *hold.lock().unwrap() = Some(std::fs::File::options().read(true).share_mode(0).open(&note).unwrap());
+        draft_reply("T", "From Gemini.")
+    });
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
+    store.gemini_endpoint = patient_endpoint(&mock.url);
+    let let_go = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || {
+            while held.lock().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            *held.lock().unwrap() = None;
+        })
+    };
+    assert!(store.process_payload(&mut order("2-3", json!([widget("B0HELD0001")]))).is_err());
+    let_go.join().unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Typed in an editor."));
+    sync(&store, order("2-3", json!([widget("B0HELD0001")])));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Typed in an editor."), "the next sync keeps it too");
+}
+
+#[test]
+fn a_folder_named_like_a_note_does_not_stop_the_sync() {
+    let t = TempDir::new("folder");
+    let store = store_with(t.path(), json!({}));
+    let mut undated = order("2-4", json!([widget("B0FOLDER01")]));
+    undated["date"] = json!("");
+    sync(&store, undated);
+    let folder = t.path().join("Orders/2026/08-August/Order-2-4.md");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("keep.txt"), "x").unwrap();
+    sync(&store, order("2-4", json!([widget("B0FOLDER01")])));
+    assert!(note_text(&store, "2-4").contains("date: \"August 1, 2026\""), "the note is updated where it is");
+    assert!(folder.join("keep.txt").is_file());
+}
+
+#[test]
+fn changes_made_at_the_same_moment_all_stay() {
+    let t = TempDir::new("together");
+    let site = Site::new(t.path(), json!({}));
+    let asins: Vec<String> = (0..6).map(|n| format!("B0TOGETH{:02}", n)).collect();
+    let payload = order("5-1", json!(asins.iter().map(|a| widget(a)).collect::<Vec<_>>()));
+    assert_eq!(site.post("/api/sync", payload.clone()), 200);
+    for round in 0..8 {
+        let words = format!("Round {}", round);
+        std::thread::scope(|s| {
+            for (n, asin) in asins.iter().enumerate() {
+                let (site, words) = (&site, &words);
+                s.spawn(move || match n {
+                    0 => {
+                        assert_eq!(site.post("/api/mark-posted", json!({ "asin": asin, "orderId": "5-1", "posted": round % 2 == 0 })), 200)
+                    }
+                    1 => assert_eq!(
+                        site.post("/api/review-check-result", json!({ "asin": asin, "reviewed": true, "title": "T", "text": words })),
+                        200
+                    ),
+                    _ => assert_eq!(
+                        site.post("/api/save-review", json!({ "asin": asin, "orderId": "5-1", "title": "T", "text": words })),
+                        200
+                    ),
+                });
+            }
+            s.spawn(|| assert_eq!(site.post("/api/sync", payload.clone()), 200));
+        });
+        let orders = site.get("/api/orders");
+        let items = orders["orders"][0]["items"].as_array().unwrap();
+        assert_eq!(items[0]["posted"], round % 2 == 0, "round {}", round);
+        for item in &items[1..] {
+            assert_eq!(item["reviewText"], words.as_str(), "{}, round {}", item["asin"], round);
+        }
+    }
+}
+
+#[test]
 fn t50_prune_vote_timestamps() {
     let t = TempDir::new("prune");
     let store = store_with(t.path(), json!({}));
@@ -1434,6 +1548,9 @@ fn a_draft_that_cannot_be_recorded_is_not_written() {
         sync(&store, order("6-2", json!([widget("B0RECORD02")])));
         assert!(note_text(&store, "6-2").contains(notes::PLACEHOLDER));
         assert!(store.draft_record().problem.is_some(), "the dashboard can say why");
+        let spent = mock.count();
+        sync(&store, order("6-2", json!([widget("B0RECORD02")])));
+        assert_eq!(mock.count(), spent, "no more requests until it can be written");
         drop(held);
         sync(&store, order("6-2", json!([widget("B0RECORD02")])));
         assert!(note_text(&store, "6-2").contains("**Review:** Generated"));

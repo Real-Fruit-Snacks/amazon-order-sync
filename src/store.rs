@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 pub const ASSET_TYPES: [(&str, &str); 6] = [
@@ -200,6 +200,7 @@ pub struct Store {
     listed_asins: Mutex<HashMap<PathBuf, ListedAsins>>,
     /// Why the last draft could not be recorded, while that is so.
     draft_failure: Mutex<Option<String>>,
+    editing: Mutex<()>,
 }
 
 pub fn notify(msg: &str) {
@@ -236,6 +237,7 @@ impl Store {
             finder: NoteFinder::default(),
             listed_asins: Mutex::new(HashMap::new()),
             draft_failure: Mutex::new(None),
+            editing: Mutex::new(()),
         }
     }
 
@@ -320,6 +322,12 @@ impl Store {
         }
         *index = current;
         found
+    }
+
+    /// Hold this while a note is read, changed and written, so that of two changes at the same
+    /// moment neither is lost.
+    pub fn edit(&self) -> MutexGuard<'_, ()> {
+        self.editing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn write_markdown_atomic(&self, path: &Path, content: &str) -> std::io::Result<()> {
@@ -838,9 +846,16 @@ impl Store {
 
         // Images and drafts take time. When the note was saved in the dashboard, in an editor or
         // by another computer meanwhile, start again from what it says now.
+        let editing = self.edit();
         let now = existing_file.as_ref().unwrap_or(&file_path);
-        let changed = read_text(now).is_ok_and(|text| existing_file.is_none() || text != existing);
-        if changed || (now != &file_path && file_path.exists()) {
+        let changed = match read_text(now) {
+            Ok(text) => existing_file.is_none() || text != existing,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            // Another program has it open, perhaps to change it. The next sync tries again.
+            Err(e) => return Err(io_msg(&e)),
+        };
+        if changed || (now != &file_path && file_path.is_file()) {
+            drop(editing);
             return self.create_or_update_order(payload, false);
         }
 
@@ -918,13 +933,15 @@ impl Store {
 
     fn update_draft_record(&self, key: Option<String>) -> Result<(), String> {
         let mut failure = self.draft_failure.lock().unwrap();
+        // After a failure, find out whether the record can be written again before a request is spent.
+        let try_again = failure.is_some();
         let update = || {
             let (mut keys, mut save) = match self.load_generated_drafts() {
                 Ok(keys) => (keys, !self.generated_drafts_file().exists()),
                 Err(e) if e.lost => (self.unposted_reviews()?, true),
                 Err(e) => return Err(e.why),
             };
-            save |= key.is_some_and(|key| keys.insert(key));
+            save |= key.is_some_and(|key| keys.insert(key)) || try_again;
             if save {
                 let body = js::stringify(&json!(keys.iter().collect::<Vec<_>>())) + "\n";
                 write_atomic(&self.generated_drafts_file(), body.as_bytes(), true).map_err(|e| in_use("written", &e))?;
