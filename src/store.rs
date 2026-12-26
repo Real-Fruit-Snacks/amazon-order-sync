@@ -892,10 +892,22 @@ impl Store {
             lost: true,
             why: format!("{} in your notes folder is {}. Restart the app to make a new one.", GENERATED_DRAFTS, how),
         };
+        let parse = |text: String| -> Option<IndexSet<String>> {
+            js::json_parse(&text)?.as_array()?.iter().map(|key| key.as_str().map(String::from)).collect()
+        };
         match read_text(&self.generated_drafts_file()) {
-            Ok(text) => js::json_parse(&text)
-                .and_then(|v| v.as_array()?.iter().map(|key| key.as_str().map(String::from)).collect())
-                .ok_or_else(|| lost("damaged")),
+            Ok(text) => {
+                let mut keys = parse(text).ok_or_else(|| lost("damaged"))?;
+                // When two computers write the record, sync programs keep one as it is and give the
+                // other a longer name.
+                for e in read_dir_sorted(&self.notes_path).unwrap_or_default() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if name != GENERATED_DRAFTS && name.starts_with(".generated-drafts") && name.ends_with(".json") {
+                        keys.extend(read_text(&e.path()).ok().and_then(parse).unwrap_or_default());
+                    }
+                }
+                Ok(keys)
+            }
             // The app makes the record before it asks for its first draft.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !gemini::usage_path(&self.notes_path).exists() => Ok(IndexSet::new()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(lost("missing")),

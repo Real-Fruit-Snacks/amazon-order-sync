@@ -342,7 +342,9 @@ tell which of them you have edited, so it counts every draft that is not posted
 as unedited. The dashboard says so on each one. Change a word in the ones you
 have finished and save them. The same happens when the file is lost or damaged.
 While it cannot be read, the extension fills in nothing, and a new draft that
-cannot be recorded is not written; the dashboard shows the reason.
+cannot be recorded is not written; the dashboard shows the reason. If you sync
+the notes folder between computers and your sync program keeps a second copy of
+the file, the app reads both.
 
 ## Windows tray menu
 

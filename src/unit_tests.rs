@@ -1614,6 +1614,29 @@ fn without_a_readable_record_no_draft_is_offered() {
 }
 
 #[test]
+fn a_second_copy_of_the_record_is_read_too() {
+    let t = TempDir::new("tworecords");
+    let mock = Mock::new(|n, _, _| draft_reply("T", &format!("Straight from Gemini {}.", n)));
+    let store = drafting_store(t.path(), &mock);
+    sync(&store, order("6-9", json!([widget("B0RECORD09")])));
+    let record = t.path().join(".generated-drafts.json");
+    assert!(offered(&store, "B0RECORD09")["error"].is_string());
+    // The other computer's record wins, and the sync program renames this one.
+    let copy = t.path().join(".generated-drafts.sync-conflict-20260801-120000-ABCDEFG.json");
+    std::fs::rename(&record, &copy).unwrap();
+    std::fs::write(&record, "[\"0123456789abcdef\"]").unwrap();
+    assert!(offered(&store, "B0RECORD09")["error"].is_string(), "still known as the app's own words");
+    assert!(store.draft_record().readable);
+    // A damaged copy does not stand in the way, and the next draft puts both into the record.
+    std::fs::write(t.path().join(".generated-drafts (copy).json"), "[\"cut o").unwrap();
+    sync(&store, order("6-10", json!([widget("B0RECORD10")])));
+    std::fs::remove_file(&copy).unwrap();
+    assert!(offered(&store, "B0RECORD09")["error"].is_string());
+    assert!(offered(&store, "B0RECORD10")["error"].is_string());
+    assert!(std::fs::read_to_string(&record).unwrap().contains("0123456789abcdef"));
+}
+
+#[test]
 fn a_first_failed_request_does_not_make_own_reviews_unedited() {
     let t = TempDir::new("firstcall");
     let mock = Mock::new(|_, _, _| json_reply(400, json!({})));
