@@ -913,6 +913,38 @@ fn an_order_lookup_always_agrees_with_a_full_walk() {
     agree("a new note, date put back", 246);
 }
 
+/// A program can set back even the time that shows a change. That hides a note for a few seconds.
+#[cfg(windows)]
+#[test]
+fn a_folder_is_remembered_for_a_short_time_only() {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, SetFileInformationByHandle, FILE_BASIC_INFO,
+    };
+    let t = TempDir::new("setback");
+    let store = store_with(t.path(), json!({}));
+    let month = t.path().join("Orders/2026/08-August");
+    std::fs::create_dir_all(&month).unwrap();
+    let_folders_settle();
+    assert_eq!(store.find_order_file("6-1"), None);
+    // FILE_READ_ATTRIBUTES and FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS.
+    let folder = std::fs::File::options().access_mode(0x180).custom_flags(0x0200_0000).open(&month).unwrap();
+    let size = size_of::<FILE_BASIC_INFO>() as u32;
+    // SAFETY: the struct holds plain numbers, for which zero is a valid value.
+    let mut times: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle stays open, and Windows gets a live struct of this type with its size.
+    assert_ne!(unsafe { GetFileInformationByHandleEx(folder.as_raw_handle(), FileBasicInfo, (&raw mut times).cast(), size) }, 0);
+    let note = month.join("restored/Order-6-1.md");
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, "x").unwrap();
+    // SAFETY: as above.
+    assert_ne!(unsafe { SetFileInformationByHandle(folder.as_raw_handle(), FileBasicInfo, (&raw const times).cast(), size) }, 0);
+    drop(folder);
+    assert_eq!(store.find_order_file("6-1"), None, "without this the test shows nothing");
+    store.finder.age(Duration::from_secs(10));
+    assert_eq!(store.find_order_file("6-1"), Some(note));
+}
+
 /// Set a folder's modified date, as a program that copies folders with their dates does.
 fn set_date(dir: &Path, date: std::time::SystemTime) {
     let mut open = std::fs::File::options();

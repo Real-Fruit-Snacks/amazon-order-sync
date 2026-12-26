@@ -5,22 +5,30 @@
 //! held no other folder, and when each of them last changed. While that time stands still, asking
 //! such a folder for the one name gives the same answer as reading its whole list. Every other
 //! folder is listed, and so is every folder on a drive whose times cannot be relied on.
+//!
+//! A program can set even that time back. So a folder is remembered for a few seconds only: long
+//! enough for an import, which looks up order after order, and no longer than a note may stay
+//! unseen.
 
 use crate::store::read_dir_sorted;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// How long a folder must have been left alone before its time is remembered: 2 seconds, in the
 /// 100 ns steps of Windows. The clock moves in ticks, so a change right after the listing could
 /// get the same time as one right before it.
 const SETTLED: i64 = 2 * 10_000_000;
 
+/// How long after it was listed a folder is remembered.
+const REMEMBERED: Duration = Duration::from_secs(10);
+
 #[derive(Default)]
 pub struct NoteFinder {
-    /// Folders without folders in them, and when each last changed.
-    flat: Mutex<HashMap<PathBuf, i64>>,
+    /// Folders without folders in them, when each last changed and when it was listed.
+    flat: Mutex<HashMap<PathBuf, (i64, Instant)>>,
     #[cfg(test)]
     pub listed: std::sync::atomic::AtomicUsize,
 }
@@ -31,10 +39,17 @@ impl NoteFinder {
         self.find_in(root, OsStr::new(name), system::keeps_change_times(root))
     }
 
+    /// As if all folders had been listed that much earlier.
+    #[cfg(test)]
+    pub fn age(&self, by: Duration) {
+        self.flat.lock().unwrap().values_mut().for_each(|(_, listed)| *listed -= by);
+    }
+
     fn find_in(&self, dir: &Path, name: &OsStr, timed: bool) -> Option<PathBuf> {
         // Read before the listing, so that a change during it makes the time out of date.
         let changed = if timed { system::change_time(dir) } else { None };
-        let known_flat = changed.is_some() && self.flat.lock().unwrap().get(dir).copied() == changed;
+        let known = |(time, listed): &(i64, Instant)| Some(*time) == changed && listed.elapsed() < REMEMBERED;
+        let known_flat = self.flat.lock().unwrap().get(dir).is_some_and(known);
         // Only a plain "not found" counts. A hit is looked up in the list too, because Windows
         // also finds names that differ in capitals.
         if known_flat && std::fs::symlink_metadata(dir.join(name)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
@@ -43,10 +58,11 @@ impl NoteFinder {
         let settled = changed.filter(|t| system::now().saturating_sub(*t) > SETTLED);
         #[cfg(test)]
         self.listed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let listed = Instant::now();
         let entries: Vec<_> = read_dir_sorted(dir).ok()?.into_iter().map(|e| (e.file_type(), e)).collect();
         let flat = entries.iter().all(|(kind, _)| kind.as_ref().is_ok_and(|k| !k.is_dir()));
         match settled.filter(|_| flat) {
-            Some(time) => self.flat.lock().unwrap().insert(dir.to_path_buf(), time),
+            Some(time) => self.flat.lock().unwrap().insert(dir.to_path_buf(), (time, listed)),
             None => self.flat.lock().unwrap().remove(dir),
         };
         entries.into_iter().find_map(|(kind, e)| match kind {
