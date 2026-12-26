@@ -24,6 +24,7 @@ use std::time::Duration;
 
 mod edited_notes;
 mod kept_words;
+mod typed_by_hand;
 mod untidy_notes;
 
 // ---------------------------------------------------------------------------

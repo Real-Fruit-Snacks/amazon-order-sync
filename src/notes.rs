@@ -234,8 +234,8 @@ pub fn safe_review_text(s: &str) -> String {
 }
 
 pub fn without_placeholder(block: &str) -> String {
-    let r = re(r"^> \*Write your review for this item below\.\.\.\*[ \t]*\r?\n?", "m");
-    let out = js::replace_str(r, block, false, "");
+    let r = re(r"^> \*Write your review for this item below\.\.\.\*[ \t]*\r?\n?", "gm");
+    let out = js::replace_str(r, block, true, "");
     js::trim(&out).to_string()
 }
 
@@ -243,54 +243,74 @@ pub fn without_placeholder(block: &str) -> String {
 const RATING: &str =
     r"\*\*Rating:\*\*[ \t]*((?:[\d.,]+[ \t]*(?:(?:\/|(?:out[ \t]+)?of)[ \t]*[\d.,]+)?)?[ \t]*(?:[Ss]tars?\b|[★☆⭐\uFE0F]+)?)";
 
-/// The parts of a review: where its rating, its title and its words are, with their labels. The app
-/// puts each label at the start of a line, so that is where they are looked for first.
-pub struct Parts<'a> {
-    review: &'a str,
+/// The parts of a review, with their labels. This is the only place that says what in a review is its
+/// rating, its title and its words. The app puts each label at the start of a line, so that is where
+/// they are looked for first. A rating or a title counts below the words when there is none above.
+pub struct Parts {
+    /// Without the app's prompt, and with plain line ends.
+    review: String,
     /// The first rating that says something.
     rating: Option<Range<usize>>,
     title: Option<Range<usize>>,
+    /// From their label to the end.
     words: Option<Range<usize>>,
 }
 
-impl<'a> Parts<'a> {
-    pub fn of(review: &'a str) -> Parts<'a> {
-        let label = |name: &str, to: usize| {
-            let at_start = find(re(&format!(r"^[ \t]*\*\*{}:\*\*", name), "m"), &review[..to]);
-            at_start.or_else(|| find(re(&format!(r"\*\*{}:\*\*", name), ""), &review[..to]))
-        };
-        let words = label("Review", review.len()).map(|m| m.start..review.len());
-        let above = words.as_ref().map_or(review.len(), |words| words.start);
-        let title = label("Title", above).map(|m| m.start..review[m.end..above].find('\n').map_or(above, |end| m.end + end));
-        let ratings = js::find_all(re(RATING, "g"), &review[..above]);
-        let says = |m: &&Match| !js::trim(m.group(review, 1).unwrap_or("")).is_empty();
+impl Parts {
+    pub fn of(review: &str) -> Parts {
+        let review = without_placeholder(&review.replace("\r\n", "\n"));
+        let at_start = |name: &str, text: &str| find(re(&format!(r"^[ \t]*\*\*{}:\*\*", name), "m"), text).map(|m| m.start);
+        let label = |name: &str, to: usize| at_start(name, &review[..to]).or_else(|| review[..to].find(&format!("**{}:**", name)));
+        let line = |at: usize, to: usize| at..review[at..to].find('\n').map_or(to, |end| at + end);
+        let all = review.len();
+        let words = label("Review", all);
+        let above = words.unwrap_or(all);
+        let below =
+            || Some(line(above + at_start("Title", &review[above..])?, all)).filter(|at| !without_label(&review[at.clone()]).is_empty());
+        let title = label("Title", above).map(|at| line(at, above)).or_else(below);
+        let ratings = js::find_all(re(RATING, "g"), &review);
+        let says = |m: &&Match| !js::trim(m.group(&review, 1).unwrap_or("")).is_empty();
         let apart = |m: &&Match| title.as_ref().is_none_or(|title| !title.contains(&m.start));
         let rating = ratings.iter().filter(says).find(apart).map(|m| m.start..m.end);
-        Parts { review, rating, title, words }
+        Parts { rating, title, words: words.map(|at| at..all), review }
     }
-    fn without_label(&self, part: &Option<Range<usize>>) -> &'a str {
-        part.as_ref().and_then(|part| self.review[part.clone()].split_once(":**")).map_or("", |(_, text)| js::trim(text))
+    /// What is in `range`, without these parts and the lines that they leave empty.
+    fn without(&self, range: Range<usize>, parts: &[&Option<Range<usize>>]) -> String {
+        let mut text = self.review[range.clone()].to_string();
+        let inside = |part: &&Range<usize>| part.start >= range.start && part.end <= range.end;
+        let mut parts: Vec<_> = parts.iter().filter_map(|part| part.as_ref()).filter(inside).collect();
+        parts.sort_by_key(|part| std::cmp::Reverse(part.start));
+        for part in parts {
+            let (mut start, mut end) = (part.start - range.start, part.end - range.start);
+            let line = text[..start].rfind('\n').map_or(0, |n| n + 1);
+            let next = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
+            if format!("{}{}", &text[line..start], &text[end..next]).trim().is_empty() {
+                (start, end) = (line, next);
+            }
+            text.replace_range(start..end, "");
+        }
+        js::trim(&text).to_string()
     }
-    pub fn title(&self) -> &'a str {
-        self.without_label(&self.title)
+    pub fn title(&self) -> &str {
+        self.title.as_ref().map_or("", |title| without_label(&self.review[title.clone()]))
     }
-    pub fn words(&self) -> &'a str {
-        self.without_label(&self.words)
+    pub fn words(&self) -> String {
+        let words = |words: &Range<usize>| without_label(&self.without(words.clone(), &[&self.rating, &self.title])).to_string();
+        self.words.as_ref().map_or(String::new(), words)
     }
     /// The rating as it is written, with its label.
-    pub fn rating(&self) -> Option<&'a str> {
+    pub fn rating(&self) -> Option<&str> {
         self.rating.clone().map(|rating| js::trim(&self.review[rating]))
     }
     /// What somebody typed above and between these, where the dashboard does not show it.
     pub fn rest(&self) -> String {
-        let mut rest = self.review.to_string();
-        let mut parts: Vec<_> = [&self.rating, &self.title, &self.words].into_iter().flatten().collect();
-        parts.sort_by_key(|part| std::cmp::Reverse(part.start));
-        for part in parts {
-            rest.replace_range(part.clone(), "");
-        }
-        without_labels(&rest)
+        let above = self.words.as_ref().map_or(self.review.len(), |words| words.start);
+        without_labels(&self.without(0..above, &[&self.rating, &self.title]))
     }
+}
+
+fn without_label(part: &str) -> &str {
+    part.split_once(":**").map_or("", |(_, text)| js::trim(text))
 }
 
 /// Without the lines of an empty review.
@@ -301,19 +321,15 @@ pub fn without_labels(text: &str) -> String {
 
 /// The star rating written in a review, if there is one.
 pub fn written_rating(review: &str) -> Option<f64> {
-    let parts = Parts::of(review);
-    let words = parts.words.map_or("", |words| &review[words]);
-    let ratings = [parts.rating.map_or("", |rating| &review[rating]), words];
-    ratings.into_iter().flat_map(|text| js::find_all(re(RATING, "g"), text).into_iter().map(move |m| (text, m))).find_map(|(text, m)| {
-        let rating = m.group(text, 1).unwrap_or("");
-        if let Some(number) = find(re(r"^([1-5])(?!\d)(?:[.,]\d+)?[ \t]*(?:(?:\/|(?:out[ \t]+)?of)[ \t]*(\d+))?", ""), rating) {
-            // Four of ten is not four stars.
-            let out_of_five = number.group(rating, 2).is_none_or(|n| n == "5");
-            return number.group(rating, 1).filter(|_| out_of_five)?.parse().ok();
-        }
-        let stars = rating.chars().filter(|c| matches!(c, '★' | '⭐')).count();
-        (rating.starts_with(['★', '⭐']) && stars <= 5).then_some(stars as f64)
-    })
+    let line = rating_line(review)?;
+    let rating = without_label(&line);
+    if let Some(number) = find(re(r"^([1-5])(?!\d)(?:[.,]\d+)?[ \t]*(?:(?:\/|(?:out[ \t]+)?of)[ \t]*(\d+))?", ""), rating) {
+        // Four of ten is not four stars.
+        let out_of_five = number.group(rating, 2).is_none_or(|n| n == "5");
+        return number.group(rating, 1).filter(|_| out_of_five)?.parse().ok();
+    }
+    let stars = rating.chars().filter(|c| matches!(c, '★' | '⭐')).count();
+    (rating.starts_with(['★', '⭐']) && stars <= 5).then_some(stars as f64)
 }
 
 /// The rating as it is written, with its label, when something is.
@@ -335,9 +351,11 @@ fn hash(text: &str) -> String {
     format!("{:016x}", text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)))
 }
 
-/// Identifies all that is written as a review, to the last sign.
-pub fn review_key(review: &str) -> String {
-    format!("={}", hash(js::trim(&review.replace("\r\n", "\n"))))
+/// Identifies all that is written as the review of one product in one note, to the last sign. None
+/// for an item without a number: a note can have several of them.
+pub fn review_key(note: &str, asin: &str, review: &str) -> Option<String> {
+    let of = |text: &str| hash(&format!("{}\n{}\n{}", note, asin, js::trim(text)));
+    (!asin.is_empty()).then(|| format!("={}", of(&review.replace("\r\n", "\n"))))
 }
 
 /// The key that 3.2.0 gave a text with a line that starts with `- [` or `---`: of the words before it.
@@ -350,15 +368,14 @@ pub fn earlier_draft_key(text: &str) -> Option<String> {
 /// Words above the empty "Review" label, or without that label, go behind it, where the
 /// dashboard and the review form look for them.
 pub fn own_review(section: &str) -> Option<String> {
-    let own = without_placeholder(&section.replace("\r\n", "\n"));
-    let parts = Parts::of(&own);
+    let parts = Parts::of(section);
     let rest = parts.rest();
-    let worded = !without_labels(parts.words()).is_empty();
+    let worded = !without_labels(&parts.words()).is_empty();
     if worded || rest.is_empty() {
-        return (worded || !parts.title().is_empty()).then_some(own);
+        return (worded || !parts.title().is_empty()).then_some(parts.review);
     }
     let title = (!parts.title().is_empty()).then(|| format!("**Title:** {}", parts.title()));
-    let lines = [rating_line(&own), title, Some(format!("**Review:** {}", rest))];
+    let lines = [parts.rating().map(String::from), title, Some(format!("**Review:** {}", rest))];
     Some(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"))
 }
 
@@ -389,14 +406,10 @@ pub fn fallback_review(rating: f64) -> (String, String) {
 
 /// A review without its rating, and without the place for one.
 pub fn without_rating(review: &str) -> String {
-    let review = review.replace("\r\n", "\n");
-    let Parts { rating, words, .. } = Parts::of(&review);
-    let (above, words) = review.split_at(words.map_or(review.len(), |words| words.start));
-    let mut above = above.to_string();
-    if let Some(rating) = rating {
-        above.replace_range(rating, "");
-    }
-    let above = js::replace_str(re(r"^[ \t]*\*\*Rating:\*\*[ \t]*\n", "gm"), &above, true, "");
+    let parts = Parts::of(review);
+    let parts = Parts::of(&parts.without(0..parts.review.len(), &[&parts.rating]));
+    let (above, words) = parts.review.split_at(parts.words.map_or(parts.review.len(), |words| words.start));
+    let above = js::replace_str(re(r"^[ \t]*\*\*Rating:\*\*[ \t]*\n", "gm"), above, true, "");
     js::trim(&format!("{}{}", above, words)).to_string()
 }
 
@@ -422,6 +435,8 @@ pub struct ItemExtra {
     pub image: Option<Value>,
     pub review: Option<String>,
     pub posted: bool,
+    /// The sign in the checkbox of a review that is not posted.
+    pub mark: String,
     pub rating: Option<Value>,
     pub helpful_votes: Option<f64>,
     pub tone: String,
@@ -512,7 +527,13 @@ pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize, marketpla
             marketplace,
             to_str(prop(item, "asin")),
             review,
-            if posted { "x" } else { " " },
+            if posted {
+                "x"
+            } else if extra.mark.is_empty() {
+                " "
+            } else {
+                &extra.mark
+            },
             extra.remark,
             below,
         ));
@@ -564,11 +585,10 @@ pub fn keep_properties(note: String, old: &str) -> String {
 // ---------------------------------------------------------------------------
 
 pub fn scalar_field(fm: &str, name: &str) -> String {
-    let q = re(&format!(r#"^{}:\s*"((?:\\.|[^"\\])*)"\s*$"#, name), "m");
-    if let Some(m) = find(q, fm) {
-        let inner = m.group(fm, 1).unwrap_or("");
-        return js::replace_with(re(r#"\\(["'\\])"#, "g"), inner, true, |mm, s| mm.group(s, 1).unwrap_or("").to_string());
+    if let Some(text) = lists::text(fm, name) {
+        return text;
     }
+    // Not quite YAML, such as a name with a colon in it and no quotes around it.
     let p = re(&format!(r"^{}:\s*(.*?)\s*$", name), "m");
     match find(p, fm) {
         Some(m) => m.group(fm, 1).unwrap_or("").to_string(),
@@ -656,13 +676,7 @@ pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn 
 /// The title and the words of a review, without its rating.
 pub fn title_and_text(review: &str) -> (String, String) {
     let parts = Parts::of(review);
-    let mut title = parts.title();
-    if parts.title.is_none() {
-        // Somebody put the title below the words.
-        let below = find(re(r"^[ \t]*\*\*Title:\*\*[ \t]*(.+)", "m"), review);
-        title = below.map_or("", |m| js::trim(m.group(review, 1).unwrap_or("")));
-    }
-    (title.to_string(), parts.words().replace("\r\n", "\n"))
+    (parts.title().to_string(), parts.words())
 }
 
 /// The title and text of a review, as the review form gets them. None while one is empty.

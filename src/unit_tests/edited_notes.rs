@@ -241,19 +241,29 @@ fn parts<'a>(note: &'a str, items: &[Item], listed: &[Item]) -> (Vec<Item>, Vec<
     let mut starts = Vec::new();
     let mut from = 0;
     for item in listed {
-        let head = format!("\n### {}\n\n![image](", item.name);
-        from += note[from..].find(&head).unwrap_or_else(|| panic!("no {:?} in\n{}", item.name, note)) + 1;
+        // Lines that somebody typed can stand between the name and the picture.
+        let head = format!("\n### {}\n", item.name);
+        let has_picture = |at: &usize| {
+            let below = &note[from + at + head.len()..];
+            below.find("![image](").is_some_and(|picture| !below[..picture].lines().any(|line| line == "---" || line.starts_with("### ")))
+        };
+        let found = note[from..].match_indices(&head).map(|(at, _)| at).find(has_picture);
+        from += found.unwrap_or_else(|| panic!("no {:?} in\n{}", item.name, note)) + 1;
         starts.push(from);
         if let Some(n) = gone.iter().position(|i| i.id == item.id) {
             gone.remove(n);
         }
     }
-    from += note[from..].find(LINK).map_or(0, |link| link + 1);
-    while let Some(link) = note[from..].find(LINK).map(|link| from + link) {
-        let Some(n) = gone.iter().position(|i| note[link + LINK.len()..].starts_with(&format!("{})", i.asin))) else { break };
-        all.push(gone.remove(n));
-        starts.push(from + note[from..link].rfind("\n---\n\n### ").unwrap() + 6);
-        from = link + 1;
+    let first = from;
+    for (link, _) in note.match_indices(LINK).filter(|(link, _)| *link > first) {
+        // One that somebody put among the features is not that of the product.
+        let start = note[from..link].rfind("\n---\n\n### ").filter(|start| note[from + start..link].contains(notes::REVIEW_HEADER));
+        let item = gone.iter().position(|i| note[link + LINK.len()..].starts_with(&format!("{})", i.asin)));
+        if let Some((n, start)) = item.zip(start) {
+            all.push(gone.remove(n));
+            starts.push(from + start + 6);
+            from = link;
+        }
     }
     starts.push(note.len());
     (all, starts.windows(2).map(|w| &note[w[0]..w[1]]).collect())

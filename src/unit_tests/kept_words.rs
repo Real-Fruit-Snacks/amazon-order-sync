@@ -115,6 +115,14 @@ fn two_gift_cards_are_two() {
     let v = cards("cards-alike", &review("Thanks."), &review("Thanks."));
     v.sync_items(&[CARD]);
     assert_eq!(v.text().matches("Thanks.").count(), 2, "{}", v.text());
+    // What Amazon has for the first can be typed for the second.
+    let v = cards("cards-typed", notes::PLACEHOLDER, notes::PLACEHOLDER);
+    assert_eq!(sync_answer(&v, posted(&[CARD, CARD], "Mine", "Thanks.")).0, 200);
+    v.edit(|t| t.replacen(notes::PLACEHOLDER, &review("Thanks."), 1));
+    let mut second = posted(&[CARD, CARD], "On Amazon", "Another text.");
+    second.as_array_mut().unwrap().swap(0, 1);
+    assert_eq!(sync_answer(&v, second).0, 200);
+    assert_eq!(v.text().matches("Thanks.").count(), 2, "{}", v.text());
 }
 
 #[test]
@@ -526,6 +534,8 @@ fn a_file_is_replaced_only_by_what_was_made_from_it() {
     assert!(swap::replace(&note, Some("one"), "two").is_ok());
     std::fs::write(&other, "of another program").unwrap();
     assert!(swap::rename_new(&note, &other).is_err());
+    // The one that somebody else changed is left alone, in every way.
+    assert!(matches!(swap::replace(&other, Some("one"), "three"), Err(swap::Failed::Changed)));
     assert_eq!((read(&note), read(&other)), ("two".into(), "of another program".into()));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "nothing else is left in the folder");
     std::fs::remove_file(&other).unwrap();
@@ -563,8 +573,8 @@ fn votes_are_a_number_however_they_are_typed() {
     v.refuses(v.sync_items(&[LAMP, BULB]), &before, "about 3");
 }
 
-/// Another program keeps adding lines while the app replaces the file. On NTFS there is no moment
-/// between the last look and the new file in which a line can get lost.
+/// Another program keeps adding lines while the app writes over the file. Between the last look and
+/// the write there is no moment in which a line can get lost.
 #[cfg(windows)]
 #[test]
 fn every_line_added_while_a_file_is_replaced_stays() {
@@ -572,9 +582,6 @@ fn every_line_added_while_a_file_is_replaced_stays() {
     use std::sync::atomic::AtomicBool;
     use std::time::Instant;
     let dir = TempDir::new("added");
-    if !crate::folders::is_local_ntfs(dir.path()) {
-        return;
-    }
     let (note, done) = (dir.path().join("a.md"), AtomicBool::new(false));
     std::fs::write(&note, "").unwrap();
     let added = std::thread::scope(|s| {
@@ -635,4 +642,191 @@ fn a_line_saved_while_the_note_is_replaced_stays() {
             assert_eq!(left, 1, "nothing else is left in the folder");
         }
     }
+}
+
+/// Editors and sync programs save by giving their own file the name of the note. Others move it or
+/// delete it. All of that happens again and again here, at any moment of the app's own writes.
+#[test]
+fn what_other_programs_do_to_a_file_while_it_is_written_holds() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::Instant;
+    let dir = TempDir::new("others");
+    let path = |name: &str| dir.path().join(name);
+    let (note, theirs, away, done) = (path("a.md"), path("theirs"), path("away"), AtomicBool::new(false));
+    let lines = |text: &str| text.lines().filter(|line| line.starts_with("line")).count();
+    let saves = AtomicUsize::new(0);
+    // A virus scanner can have one of these files open for a moment.
+    let surely = |step: &dyn Fn() -> std::io::Result<()>| {
+        let start = Instant::now();
+        while let Err(e) = step() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{}", e);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    std::fs::write(&note, "").unwrap();
+    let (written, saved) = std::thread::scope(|s| {
+        let others = s.spawn(|| {
+            let mut saved = 0;
+            while !done.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_micros(300));
+                // With each save one line more than was there, and none less.
+                let Ok(text) = std::fs::read_to_string(&note) else { continue };
+                assert_eq!(lines(&text), saved, "{}", text);
+                let text = text.replace("ours\n", "").trim_end().to_string();
+                surely(&|| std::fs::write(&theirs, format!("{}\nline {}\n", text, saved)));
+                saved += std::fs::rename(&theirs, &note).is_ok() as usize;
+                saves.store(saved, Ordering::Relaxed);
+                // Away for a moment, and only there.
+                if std::fs::rename(&note, &away).is_ok() {
+                    assert!(!note.exists(), "a second one");
+                    std::thread::sleep(Duration::from_micros(300));
+                    assert!(!note.exists(), "a second one");
+                    surely(&|| std::fs::rename(&away, &note));
+                }
+            }
+            saved
+        });
+        let (start, mut written) = (Instant::now(), 0);
+        // A busy disk can make each write slow, so it is their number that counts.
+        let enough = |written: usize| written >= 50 && saves.load(Ordering::Relaxed) >= 50 && start.elapsed() > Duration::from_secs(2);
+        while !enough(written) && !others.is_finished() && start.elapsed() < Duration::from_secs(120) {
+            let Ok(old) = std::fs::read_to_string(&note) else { continue };
+            written += swap::replace(&note, Some(&old), &format!("{}ours\n", old)).is_ok() as usize;
+        }
+        done.store(true, Ordering::Relaxed);
+        (written, others.join().unwrap())
+    });
+    assert_eq!(lines(&std::fs::read_to_string(&note).unwrap()), saved);
+    assert!(written >= 50 && saved >= 50, "{} and {}", written, saved);
+    // A deleted file does not come back.
+    std::fs::remove_file(&note).unwrap();
+    assert!(matches!(swap::replace(&note, Some("one"), "two"), Err(swap::Failed::Changed)));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().file_name() != "theirs").count(), 0);
+}
+
+#[test]
+fn a_note_that_cannot_be_finished_leaves_a_whole_copy() {
+    let dir = TempDir::new("half");
+    let note = dir.path().join("Order-7-1.md");
+    std::fs::write(&note, "old words").unwrap();
+    // Neither the new text nor the old one can be written.
+    for name in ["Order-7-1 (copy).txt", "Order-7-1 (copy 2).txt"] {
+        let failed = swap::write_over(&note, "old words", "old words and new ones", |path| std::fs::File::open(path));
+        let Err(swap::Failed::Half(why)) = failed else { panic!("{:?}", failed) };
+        assert!(why.contains(name), "{}", why);
+        assert_eq!(std::fs::read_to_string(dir.path().join(name)).unwrap(), "old words and new ones");
+    }
+    // The next write leaves those alone, and none of its own.
+    assert!(swap::replace(&note, Some("old words"), "new").is_ok());
+    assert_eq!((std::fs::read_to_string(&note).unwrap(), std::fs::read_dir(dir.path()).unwrap().count()), ("new".into(), 3));
+}
+
+/// What others try between the last look and the write.
+#[cfg(windows)]
+#[test]
+fn nobody_else_changes_a_file_that_is_being_written() {
+    use std::fs;
+    let dir = TempDir::new("alone");
+    let note = dir.path().join("a.md");
+    fs::write(&note, "one").unwrap();
+    let written = swap::write_over(&note, "one", "two", |note| {
+        let file = swap::open(note)?;
+        let theirs = note.with_file_name("theirs");
+        fs::write(&theirs, "theirs").unwrap();
+        assert!(fs::write(note, "theirs").is_err() && fs::File::options().append(true).open(note).is_err());
+        assert!(fs::rename(&theirs, note).is_err() && fs::rename(note, note.with_file_name("away")).is_err());
+        assert!(fs::remove_file(note).is_err());
+        assert_eq!(fs::read_to_string(note).unwrap(), "one");
+        Ok(file)
+    });
+    assert!(written.is_ok(), "{:?}", written);
+    assert_eq!((fs::read_to_string(&note).unwrap(), fs::read_dir(dir.path()).unwrap().count()), ("two".into(), 2));
+}
+
+/// Such as an indexer or a virus scanner.
+#[cfg(windows)]
+#[test]
+fn a_file_that_is_in_use_for_a_moment_is_written_afterwards() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TempDir::new("in-use");
+    let (old, new) = (dir.path().join("a.md"), dir.path().join("b.md"));
+    std::fs::write(&old, "one").unwrap();
+    for share in [0, 1, 4, 5] {
+        let holder = std::fs::File::options().read(true).share_mode(share).open(&old).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(250));
+                drop(holder);
+            });
+            assert!(swap::replace(&old, Some("one"), "one").is_ok(), "{}", share);
+        });
+    }
+    // One that stays marked as read-only is refused, and stays as it is.
+    let set = |readonly: bool| {
+        let mut permissions = std::fs::metadata(&old).unwrap().permissions();
+        permissions.set_readonly(readonly);
+        std::fs::set_permissions(&old, permissions).unwrap();
+    };
+    set(true);
+    assert!(matches!(swap::replace(&old, Some("one"), "two"), Err(swap::Failed::Io(_))));
+    set(false);
+    assert_eq!((std::fs::read_to_string(&old).unwrap(), std::fs::read_dir(dir.path()).unwrap().count()), ("one".into(), 1));
+    assert!(!new.exists());
+}
+
+#[test]
+fn the_app_never_reads_a_file_that_is_half_written() {
+    use std::sync::atomic::AtomicBool;
+    let dir = TempDir::new("whole");
+    let (note, done) = (dir.path().join("a.md"), AtomicBool::new(false));
+    let texts = ["a".repeat(5000), "b".repeat(9000)];
+    std::fs::write(&note, &texts[0]).unwrap();
+    std::thread::scope(|s| {
+        let reader = s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                let text = store::read_text(&note).unwrap();
+                assert!(texts.contains(&text), "{} signs", text.len());
+            }
+        });
+        let written = (0..400).try_for_each(|n| swap::replace(&note, Some(&texts[n % 2]), &texts[(n + 1) % 2]));
+        done.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        written.unwrap();
+    });
+}
+
+/// A program that shows a file through memory keeps it from getting shorter.
+#[cfg(windows)]
+#[test]
+fn a_write_that_stops_in_the_middle_brings_the_old_text_back() {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    extern "system" {
+        fn CreateFileMappingW(
+            file: *mut std::ffi::c_void,
+            a: *const u8,
+            how: u32,
+            high: u32,
+            low: u32,
+            name: *const u16,
+        ) -> *mut std::ffi::c_void;
+        fn MapViewOfFile(map: *mut std::ffi::c_void, how: u32, high: u32, low: u32, bytes: usize) -> *mut std::ffi::c_void;
+        fn UnmapViewOfFile(view: *const std::ffi::c_void) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    let dir = TempDir::new("mapped");
+    let note = dir.path().join("a.md");
+    let old = "My own words.\n".repeat(400);
+    std::fs::write(&note, &old).unwrap();
+    let file = std::fs::File::options().read(true).share_mode(7).open(&note).unwrap();
+    // SAFETY: the handles are live until they are closed below, and nothing reads the view.
+    let (map, view) = unsafe {
+        let map = CreateFileMappingW(file.as_raw_handle(), std::ptr::null(), 2, 0, 0, std::ptr::null());
+        (map, MapViewOfFile(map, 4, 0, 0, 0))
+    };
+    assert!(!view.is_null());
+    let written = swap::replace(&note, Some(&old), "short");
+    assert!(matches!(written, Err(swap::Failed::Io(_))), "{:?}", written);
+    assert_eq!((std::fs::read_to_string(&note).unwrap(), std::fs::read_dir(dir.path()).unwrap().count()), (old, 1));
+    // SAFETY: both come from the calls above and are not used again.
+    unsafe { (UnmapViewOfFile(view), CloseHandle(map)) };
 }

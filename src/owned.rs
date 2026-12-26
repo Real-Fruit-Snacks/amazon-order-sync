@@ -103,7 +103,7 @@ fn things(section: &Section) -> Vec<Thing> {
         all.extend(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(|line| Thing { what, text: line.into() }));
     };
     add(What::Words, &format!("**Title:** {}", review.title()));
-    add(What::Words, review.words());
+    add(What::Words, &review.words());
     add(What::Stars, review.rating().unwrap_or_default());
     for beside in [&review.rest(), section.above, section.remark, section.below] {
         add(What::Beside, beside);
@@ -147,7 +147,8 @@ const LISTS: [(&str, What); 3] = [("rating", What::Rating), ("helpful_votes", Wh
 /// The places of the sections that hold something of the owner's.
 pub fn held(note: &str, layout: &Layout) -> Vec<usize> {
     let section = |holder: &Holder| match holder.place {
-        Place::Section(n) if !holder.things.is_empty() => Some(n),
+        // Nobody can tell a line below the name from the rest of a long name.
+        Place::Section(n) if !holder.things.is_empty() || !layout.sections[n].below_name.is_empty() => Some(n),
         _ => None,
     };
     holders(note, layout).iter().filter_map(section).collect()
@@ -164,8 +165,8 @@ fn outside(layout: &Layout, names: &[String]) -> (Vec<String>, Vec<String>) {
         }
         loose.extend(&section.loose);
         own.extend(&section.own);
-        if !section.below_name.is_empty() && !names.contains(&section.whole_name()) {
-            loose.extend(&section.below_name);
+        if !names.contains(&section.whole_name()) {
+            loose.extend(section.below_name.lines().filter(|line| !line.trim().is_empty()));
         }
     }
     // The way to a picture is another one from another folder.
@@ -210,7 +211,8 @@ pub fn check(old: &str, new: &str, changes: &[Change]) -> Result<(), String> {
             });
         if !read {
             let review = format!("{}\n{}", title, text);
-            let part = sections::part_in(&review).unwrap_or(title);
+            let label = || review.lines().find(|line| line.contains("**Rating:**") || line.contains("**Title:**"));
+            let part = sections::part_in(&review).or_else(label).unwrap_or(title);
             return Err(format!(
                 "the review has a line that the app would take for a part of the note: \"{}\". Change it, then try again.",
                 part
@@ -243,6 +245,12 @@ pub fn check(old: &str, new: &str, changes: &[Change]) -> Result<(), String> {
     let is_form = |line: &String| sections::is_form(line, &before.products) || pictures.contains(line);
     let is_lost = |line: &&String| !is_form(line) && count(line, [&loose, &own]) > count(line, [&still, &again]);
     if let Some(line) = loose.iter().filter(is_lost).min_by_key(|line| place(line)) {
+        if before.sections.iter().all(|section| section.clear) {
+            return Err(format!(
+                "\"{}\" stands where the app writes the note anew. Move it below the link of a product, or delete it, then try again.",
+                line
+            ));
+        }
         return Err(format!(
             "it is not clear which product \"{}\" belongs to. Each product needs its name, the heading \"{}\", its link to \
              Amazon and its checkbox, once and in the order of the list \"asin\". Correct that, or move the line below the link \
@@ -271,10 +279,15 @@ pub fn check(old: &str, new: &str, changes: &[Change]) -> Result<(), String> {
             let drops = change_from(holder.place).map_or(&[][..], |change| &change.drops);
             let heirs = heirs(holder, &is);
             for thing in holder.things.iter().filter(|thing| drops.contains(&thing.what) == may_go) {
-                let found = heirs.iter().find_map(|n| is[*n].things.iter().position(|other| other.is(thing)).map(|at| (*n, at)));
+                let find =
+                    |same: &dyn Fn(&Thing) -> bool| heirs.iter().find_map(|n| is[*n].things.iter().position(same).map(|at| (*n, at)));
+                // New words can also be ones that stand beside them.
+                let found = find(&|other| other.what == thing.what && other.is(thing)).or_else(|| find(&|other| other.is(thing)));
                 match found {
                     Some((n, at)) => drop(is[n].things.remove(at)),
                     None if may_go => {}
+                    // Its part of the note is gone, and its values go with it.
+                    None if matches!(holder.place, Place::Listed(_)) && heirs.is_empty() => {}
                     None => lost.push((holder, thing)),
                 }
             }

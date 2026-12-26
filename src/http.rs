@@ -797,7 +797,7 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     if !gemini::VALID_TONES.contains(&tone.as_str()) {
         return Ok(err(400, &format!("Invalid tone: must be one of {}", gemini::VALID_TONES.join(", "))));
     }
-    let Some((_, content)) = store.review_note(&safe, prop(payload, "orderId")) else {
+    let Some((note, content)) = store.review_note(&safe, prop(payload, "orderId")) else {
         return Ok(err(404, "ASIN not found in any order note"));
     };
     let layout = Layout::read(&content);
@@ -872,7 +872,7 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
                 other => other.clone(),
             };
             if !draft.fallback && js_truthy(Some(&draft.text)) {
-                if let Err(why) = store.remember_generated_draft(&to_str(Some(&title)), &to_str(Some(&text))) {
+                if let Err(why) = store.remember_generated_draft(&note, &safe, &to_str(Some(&title)), &to_str(Some(&text))) {
                     return Ok(err(500, &format!("The new draft was not kept. {}", why)));
                 }
                 fallback = false;
@@ -974,9 +974,10 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
         let (title, text) = (title.unwrap_or(""), text.unwrap_or(""));
         // The owner's words stay, and so do stars that neither the app nor Amazon gave.
         let written = section.review();
-        let own_stars = notes::rating_line(written).is_some() && !notes::made_up_stars(written) && !store.draft_record().wrote(written);
+        let from_app = notes::made_up_stars(written) || store.draft_record().wrote(&file, &safe, written);
+        let own_stars = notes::rating_line(written).is_some() && !from_app;
         let stars = rating.filter(|_| !own_stars).map(|stars| format!("**Rating:** {}\n", notes::normalize_rating(stars)));
-        if notes::own_review(written).is_none_or(|own| store.wrote(&own)) {
+        if notes::own_review(written).is_none_or(|own| store.wrote(&file, &safe, &own)) {
             let rating = rating.filter(|_| !own_stars);
             content = notes::with_review(section, title, text, rating);
             change = Change::review(place, title, text, rating);
@@ -1009,7 +1010,7 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
     }
     store.change_note(&file, &original, &content, change)?;
     if let Some(review) = imported {
-        store.remember_posted(&[review]);
+        store.remember_posted(&file, &[(safe.clone(), review)]);
     }
     drop(editing);
     if reviewed {

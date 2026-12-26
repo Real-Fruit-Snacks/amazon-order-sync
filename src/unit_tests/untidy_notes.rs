@@ -809,14 +809,22 @@ fn stars_and_votes_of_a_product_that_is_no_longer_listed_stay() {
     let v = Vault::new("unlisted-stars");
     v.edit(|t| t.replace("- feature\n", "\n"));
     let tidy = v.text();
-    for (list, reason) in [("rating: [2, 4]", "rating: 2"), ("rating: [\"\", 4]\nhelpful_votes: [3, 9]", "helpful_votes: 3")] {
+    for list in ["rating: [2, 4]", "rating: [\"\", 4]\nhelpful_votes: [3, 9]", "rating: [2, 4]\ntone: [\"balanced\", \"\"]"] {
         v.write(&js::replace_str(js::re("^rating: .*$", "m"), &tidy, false, list));
         let (a, b) = (v.item(A), v.item(B));
-        assert_eq!((v.sync_items(&[("Bulb", B)]).0, v.item(A), &v.item(B)["rating"]), (200, a, &b["rating"]), "{}", v.text());
-        // Without its part of the note, nobody can write the product anew.
+        assert_eq!((v.sync_items(&[("Bulb", B)]).0, v.item(A), &v.item(B)["rating"]), (200, a.clone(), &b["rating"]), "{}", v.text());
+        // Whoever deletes its part of the note does not want it any more, and the others keep theirs.
         v.write(&js::replace_str(js::re("^rating: .*$", "m"), &without_first_product(&tidy), false, list));
-        let before = v.text();
-        v.refuses(v.sync_items(&[("Bulb", B)]), &before, reason);
+        let b = v.item(B);
+        for _ in 0..2 {
+            assert_eq!(v.sync_items(&[("Bulb", B)]), (200, String::new()), "{}", v.text());
+            assert_eq!((v.item(A), v.item(B)), (Value::Null, b.clone()), "{}", v.text());
+            assert!(!v.text().contains(A), "{}", v.text());
+        }
+        // An order that still has it gives it its values back.
+        v.write(&js::replace_str(js::re("^rating: .*$", "m"), &without_first_product(&tidy), false, list));
+        assert_eq!((v.sync(), &v.item(A)["rating"]), (200, &a["rating"]), "{}", v.text());
+        assert_eq!((&v.item(A)["helpfulVotes"], &v.item(A)["tone"]), (&a["helpfulVotes"], &a["tone"]), "{}", v.text());
     }
     // So do a template and its rating.
     let (title, words) = notes::FALLBACK_REVIEWS[3];

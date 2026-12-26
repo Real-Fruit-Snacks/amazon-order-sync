@@ -44,6 +44,9 @@ const BARE_CHECKBOX: &str = r"^[ \t]*(?:[-*+][ \t]+)?(?=Posted to Amazon\?[ \t]*
 const LINK: &str = r"\[[^\]\n]*\]\([^)\n]*create-review[^)\n]*\)|\S*create-review\S*[?&]asin=\S*|\[[^\]\n]*Leave a Review on Amazon\]|^[^A-Za-z\n]*Leave a Review on Amazon[ \t]*$";
 /// A picture as the app writes it: its own copy, or the address it could not load.
 const PICTURE: &str = r"^!\[image\]\((?:null|undefined|data:[^)]*|(?:[a-z]+:)?//[^)]*|(?:\.\./)*assets/[^)]*)?\)[ \t]*$";
+/// One of a file in the notes folder, in any way that editors write it.
+const LOCAL_PICTURE: &str =
+    r#"^!(?:\[[^\]\n]*\]\([ \t]*<?([^)>:"\n]*?)>?(?:[ \t]+"[^"\n]*")?[ \t]*\)|\[\[([^\]|:\n]*)(?:\|[^\]\n]*)?\]\])[ \t]*$"#;
 /// Where Amazon keeps its pictures.
 const AMAZON: &str = r"^(?:https?:)?//(?:[a-z0-9-]+\.)+(?:(?:media-amazon|ssl-images-amazon|images-amazon)\.com|amazon\.[a-z.]{2,6})/";
 /// The app's link, for any store.
@@ -60,13 +63,14 @@ const ORDER: [(&str, &str); 5] = [
 const TOP: [Kind; 3] = [Kind::Name, Kind::Picture, Kind::Features];
 const LABELS: [&str; 3] = ["**Rating:**", "**Title:**", "**Review:**"];
 
-fn kind_of(line: &str) -> Kind {
+/// `products` are the numbers of those in the note.
+fn kind_of(line: &str, products: &[String]) -> Kind {
     let bare = line.trim_end();
     if bare == "---" {
         Kind::Rule
     } else if bare == "###" || line.starts_with("### ") || line.starts_with("###\t") {
         Kind::Name
-    } else if line.starts_with("![image](") && js::test(re(PICTURE, ""), line) {
+    } else if line.starts_with("![") && (js::test(re(PICTURE, ""), line) || is_copy(line, products)) {
         Kind::Picture
     } else if bare == "#### Features" {
         Kind::Features
@@ -83,23 +87,47 @@ fn kind_of(line: &str) -> Kind {
     }
 }
 
-fn rows(note: &str, from: usize) -> Vec<Row> {
+fn rows(note: &str, from: usize, products: &[String]) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut start = from;
     for whole in note[from..].split_inclusive('\n') {
         let line = whole.trim_end_matches(['\r', '\n']);
-        rows.push(Row { kind: kind_of(line), start, end: start + line.len(), next: start + whole.len() });
+        rows.push(Row { kind: kind_of(line, products), start, end: start + line.len(), next: start + whole.len() });
         start += whole.len();
     }
+    // Features can read like a link or a checkbox. When the review has a heading and a link of its own,
+    // such lines between the heading of the features and that one are not the app's.
+    let (mut features, mut above) = (None, None);
+    for n in 0..rows.len() {
+        match rows[n].kind {
+            Kind::Features => (features, above) = (Some(n), None),
+            Kind::Name | Kind::Picture => (features, above) = (None, None),
+            Kind::Header => above = features.take().map(|from| from..n),
+            Kind::Link => {
+                let is_like = |row: &&mut Row| matches!(row.kind, Kind::Link | Kind::Checkbox | Kind::BareCheckbox);
+                rows[above.take().unwrap_or(n..n)].iter_mut().filter(is_like).for_each(|row| row.kind = Kind::Text);
+            }
+            _ => {}
+        }
+    }
     rows
+}
+
+/// Whether this is the app's own copy of the picture of one of the products.
+fn is_copy(line: &str, products: &[String]) -> bool {
+    number_in_picture(line).is_some_and(|number| products.iter().any(|asin| is(asin, number)))
 }
 
 /// Whether the app wrote this picture: its own copy for one of the products, or when it could not
 /// load that, Amazon's or the few signs that a page has there until its picture has come.
 fn is_picture(line: &str, products: &[String]) -> bool {
-    let Some(at) = line.trim_end().strip_prefix("![image](").and_then(|rest| rest.strip_suffix(')')) else { return false };
-    let copy = number_in_picture(line).is_some_and(|number| products.iter().any(|asin| is(asin, number)));
-    copy || matches!(at, "" | "null" | "undefined") || js::test(re(AMAZON, "i"), at) || at.starts_with("data:") && at.len() < 500
+    let Some(at) = line.trim_end().strip_prefix("![image](").and_then(|rest| rest.strip_suffix(')')) else {
+        return is_copy(line, products);
+    };
+    is_copy(line, products)
+        || matches!(at, "" | "null" | "undefined")
+        || js::test(re(AMAZON, "i"), at)
+        || at.starts_with("data:") && at.len() < 500
 }
 
 /// Whether the app writes this line the same way into every note with these products. Nobody
@@ -114,14 +142,15 @@ pub fn is_form(line: &str, products: &[String]) -> bool {
 
 /// The line in these words that the app would take for a part of the note itself.
 pub fn part_in(words: &str) -> Option<&str> {
-    let part = |line: &&str| !matches!(kind_of(line), Kind::Text | Kind::Rule | Kind::BareCheckbox);
+    let part = |line: &&str| !matches!(kind_of(line, &[]), Kind::Text | Kind::Rule | Kind::BareCheckbox);
     words.lines().find(|line| line.starts_with(notes::REVIEW_LINK)).or_else(|| words.lines().find(part))
 }
 
 /// Features without lines that the app would take for a part of the note itself. A `---` does no
-/// harm there.
+/// harm there, and `rows` knows a link and a checkbox among them.
 pub fn safe_features(features: &str) -> String {
-    let safe = |line: &str| if matches!(kind_of(line), Kind::Text | Kind::Rule) { line.to_string() } else { format!(" {}", line) };
+    let is_part = |line: &str| matches!(kind_of(line, &[]), Kind::Name | Kind::Picture | Kind::Features | Kind::Header);
+    let safe = |line: &str| if is_part(line) { format!(" {}", line) } else { line.to_string() };
     features.split('\n').map(safe).collect::<Vec<_>>().join("\n")
 }
 
@@ -141,11 +170,17 @@ fn number_in_link(link: &str) -> &str {
     link.split_once("asin=").map_or("", |(_, rest)| number(rest, &[')', '&', ' ', '"', '>']))
 }
 
-/// The number that the app's own copy of a picture is named after.
+/// Where the file of a picture is.
+fn local_picture(line: &str) -> Option<&str> {
+    let found = find(re(LOCAL_PICTURE, ""), line)?;
+    let (start, end) = found.groups.into_iter().skip(1).flatten().next()?;
+    Some(&line[start..end])
+}
+
+/// The number that a picture is named after, as the app's own copies are.
 fn number_in_picture(line: &str) -> Option<&str> {
-    let found = find(re(r"^!\[image\]\((?:\.\./)*assets/([^/.)]*)\.[A-Za-z0-9]+\)", ""), line)?;
-    let (start, end) = found.groups.get(1).copied().flatten()?;
-    Some(number(&line[start..end], &[]))
+    let (name, _) = local_picture(line)?.rsplit(['/', '\\']).next()?.split_once('.')?;
+    Some(number(name, &[]))
 }
 
 fn is(asin: &str, number: &str) -> bool {
@@ -167,8 +202,9 @@ pub struct Section<'a> {
     swallowed: [bool; 3],
     named: bool,
     pub name: &'a str,
-    /// The lines below the name. Up to 3.2.0 the app wrote a name with line breaks as it was.
-    pub below_name: Vec<&'a str>,
+    /// The lines between the name and the picture. Up to 3.2.0 the app wrote a name with line breaks as
+    /// it was.
+    pub below_name: &'a str,
     /// Where its picture is, as from the folder "Orders".
     pub image: &'a str,
     pub features: &'a str,
@@ -205,7 +241,7 @@ impl<'a> Layout<'a> {
         let (properties, from) = lists::split(note).unwrap_or_default();
         let properties = &note[properties];
         let products = notes::products(properties);
-        let rows = rows(note, from);
+        let rows = rows(note, from, &products);
         let starts = starts(note, &rows);
         let missing = starts.len() < products.len();
         let first = starts.first().copied().unwrap_or(rows.len());
@@ -379,8 +415,8 @@ impl<'a> Section<'a> {
         let is_own = |n: &usize| *n >= above_features || own.contains(&Some(*n));
         let (written, others): (Vec<usize>, Vec<usize>) = (0..=top).chain(link.filter(|n| *n > top)).partition(is_own);
         // With the picture below them, these can be a part of the name.
-        let is_name = |n: &usize| name.is_some_and(|name| name < *n) && picture.is_some_and(|picture| *n < picture);
-        let (below_name, others): (Vec<usize>, Vec<usize>) = others.into_iter().partition(is_name);
+        let below_name = name.zip(picture).map_or(0..0, |(name, picture)| name + 1..picture);
+        let others = others.into_iter().filter(|n| !below_name.contains(n)).collect();
         let lines = |all: Vec<usize>| all.into_iter().flat_map(|n| loose(note, &rows[n..=n])).collect::<Vec<&str>>();
         let mut left = lines(others);
 
@@ -437,8 +473,12 @@ impl<'a> Section<'a> {
             swallowed: TOP.map(|kind| below().any(|r| r.kind == kind)),
             named: name.is_some(),
             name: name.map_or("", |n| line(n)[3..].trim()),
-            below_name: lines(below_name),
-            image: own_picture.map_or("", |n| line(n).trim_end()["![image](".len()..].trim_end_matches(')').trim_start_matches("../")),
+            below_name: if below_name.is_empty() { "" } else { note[rows[below_name.start].start..rows[below_name.end].start].trim_end() },
+            image: own_picture.map_or("", |n| {
+                let app = || line(n).trim_end().strip_prefix("![image](").and_then(|rest| rest.strip_suffix(')'));
+                let at = local_picture(line(n)).or_else(app).unwrap_or("");
+                Some(at.trim_start_matches("../")).filter(|at| at.starts_with("assets/")).unwrap_or(at)
+            }),
             features: features.filter(|_| header.is_some()).map_or("", |n| text(rows[n].end..rows[top].start)),
             review: start..stop.max(start),
             above: header.and(token.as_ref()).map_or("", |t| text(after_header..t.start)),
@@ -455,7 +495,7 @@ impl<'a> Section<'a> {
 
     /// Its name with the lines below it.
     pub fn whole_name(&self) -> String {
-        lists::flat(&format!("{} {}", self.name, self.below_name.join(" ")))
+        lists::flat(&format!("{} {}", self.name, self.below_name))
     }
 
     /// The words of the review with its rating and title, as they stand in the note.
