@@ -259,7 +259,7 @@ pub fn draft_key(text: &str) -> Option<String> {
     Some(format!("{:016x}", hash))
 }
 
-/// The key that versions up to 3.2.0 gave a text with such a line in it: of the words before.
+/// The key that 3.2.0 gave a text with a line that starts with `- [` or `---`: of the words before it.
 pub fn earlier_draft_key(text: &str) -> Option<String> {
     let end = ["\n- [", "\n---"].iter().filter_map(|stop| text.find(stop)).min()?;
     draft_key(&text[..end])

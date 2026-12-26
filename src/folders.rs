@@ -40,7 +40,7 @@ impl NoteFinder {
     }
 
     /// As if all folders had been listed that much earlier.
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub fn age(&self, by: Duration) {
         self.flat.lock().unwrap().values_mut().for_each(|(_, listed)| *listed -= by);
     }
