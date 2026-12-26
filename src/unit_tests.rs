@@ -325,6 +325,77 @@ fn t12_parse_csv() {
     assert!(backfill::parse_csv("").is_empty());
 }
 
+#[test]
+fn an_import_reads_untidy_files() {
+    let t = TempDir::new("untidy");
+    let store = store_with(t.path(), json!({}));
+    let head = "\u{feff}Order ID, product NAME ,ASIN,,Quantity,Unit Price,Currency,Order Date,Shipping Address,Order Status\r";
+    let rows = [
+        "10-1,\"Lamp, \"\"warm\"\" light\",B0UNTIDY01,ignored,2,\"1.234,50\",eur,2024-02-29T10:00:00Z,\"Alex Doe, Main St\",Closed",
+        "10-1,Bulb,B0UNTIDY02,,many,,,,,",
+        "",
+        "10-2,Fuse,B0UNTIDY03,,1,$3.00,USD,02/30/2024,,",
+        "../10-3,Plug,B0UNTIDY04,,1,$3.00,USD,02/03/2024,,",
+        "10-4,No number,,,1,$3.00,USD,02/03/2024,,",
+        "10-5,Socket",
+    ];
+    // Lines that end the way old Mac programs write them.
+    let file = backfill::CsvFile { name: "orders.csv".into(), content: format!("{}{}", head, rows.join("\r")) };
+    let done = backfill::import_files(&store, &[file]);
+    let told = |key: &str| done[key].as_i64().unwrap();
+    assert_eq!((told("imported_orders"), told("imported_items"), told("skipped_existing"), told("skipped_rows")), (2, 3, 0, 3));
+    assert_eq!(done["errors"], json!(["orders.csv: invalid order id \"../10-3\""]));
+
+    let february = t.path().join("Orders/2024/02-February/Order-10-1.md");
+    let p = notes::parse_note(&std::fs::read_to_string(february).unwrap(), "", 0.0, &|_| None).unwrap().order;
+    assert_eq!((&p["date"], &p["shipTo"], &p["status"]), (&json!("Ordered on February 29, 2024"), &json!("Alex Doe"), &json!("Closed")));
+    assert_eq!((&p["items"][0]["name"], &p["items"][0]["price"]), (&json!("Lamp, \"warm\" light"), &json!("EUR 2469.00")));
+    assert_eq!((&p["items"][1]["name"], &p["items"][1]["price"]), (&json!("Bulb"), &json!("")));
+    // February has no 30th: the note goes to the main folder, without a date.
+    let undated = std::fs::read_to_string(t.path().join("Orders/Order-10-2.md")).unwrap();
+    assert!(undated.contains("date: \"Ordered on Unknown\"\n"), "{}", undated);
+}
+
+#[test]
+fn dates_are_read_as_a_browser_reads_them() {
+    let day = |s: &str| {
+        let p = jsdate::local_parts(notes::parse_order_date(s).filter(|t| !t.is_nan())?);
+        Some((p.year as i64, p.month0 as i64 + 1, p.day as i64))
+    };
+    for (text, want) in [
+        ("Ordered on August 1, 2026", (2026, 8, 1)),
+        ("Aug 1 2026", (2026, 8, 1)),
+        ("1 august 2026", (2026, 8, 1)),
+        ("Saturday, August 1, 2026 11:59 PM", (2026, 8, 1)),
+        ("Sept 30, 2026 12:00 am", (2026, 9, 30)),
+        ("12/31/2025", (2025, 12, 31)),
+        ("2025/12/31", (2025, 12, 31)),
+        ("12-31-99", (1999, 12, 31)),
+        ("1/2/24", (2024, 1, 2)),
+        ("February 29, 2024 (leap year)", (2024, 2, 29)),
+        ("2026-08-01T00:00:00", (2026, 8, 1)),
+        ("2026-08-01T24:00", (2026, 8, 2)),
+        ("February 30, 2026", (2026, 3, 2)),
+    ] {
+        assert_eq!(day(text), Some(want), "{}", text);
+    }
+    for text in ["", "Unknown", "1 août 2026", "August 32, 2026", "13/13/2026", "2026-13-01", "Aug 1, 2026 25:00", "Aug 1, 2026 13:00 PM"]
+    {
+        assert_eq!(day(text), None, "{}", text);
+    }
+    for (text, want) in [
+        ("2026-08-01", 1785542400000.0),
+        ("2026-08", 1785542400000.0),
+        ("2026-08-01T10:20:30.4567+02:00", 1785572430456.0),
+        ("2026-08-01T10:20Z", 1785579600000.0),
+        ("August 1, 2026 10:20 GMT", 1785579600000.0),
+        ("Aug 1, 2026 6:20 am EDT", 1785579600000.0),
+        ("Aug 1, 2026 10:20 GMT+0200", 1785572400000.0),
+    ] {
+        assert_eq!(jsdate::parse(text), Some(want), "{}", text);
+    }
+}
+
 fn two_item_note(fm_extra: &str) -> String {
     format!(
         "---\ntype: order\norder_id: \"111-ALIGN-TEST\"\ndate: \"Ordered on July 4, 2026\"\ntotal: \"$49.98\"\nstatus: \"Delivered\"\nship_to: \"Alex Doe\"\n{}---\n# Order 111-ALIGN-TEST\n\n## 📦 Items\n\n### First Item\n\n#### 📝 My Review\n- [ ] Posted to Amazon?\n\n### Second Item\n\n#### 📝 My Review\n**Rating:** 4\n**Title:** Real review\n**Review:** Body text.\n- [x] Posted to Amazon?\n",
