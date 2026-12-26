@@ -202,8 +202,7 @@ async function geminiMock(script) {
             }
             calls.push({ url, body: prompt });
             const step = script[Math.min(i, script.length - 1)];
-            if (step.hang) { await sleep(step.hang); }
-            if (res.destroyed) return;
+            if (step.hang) return;
             res.writeHead(step.status ?? 200, { 'Content-Type': 'application/json' });
             res.end(typeof step.raw === 'string' ? step.raw : JSON.stringify(step.json ?? {
                 candidates: [{ content: { parts: [{ text: JSON.stringify(step.draft ?? { title: 'Mock title', text: 'Mock body' }) }] } }]
@@ -664,15 +663,18 @@ test('parity: Gemini drafts, retries, budget and prompts', { skip: SKIP }, async
         { json: { candidates: [{ content: { parts: [{ text: 'not json either' }] } }] } },
         { draft: { text: 'No title given.' } },
         { draft: { title: 'Empty text', text: '' } },
-        { hang: 1500 }, { draft: { title: 'After hang', text: 'Body after hang.' } },
+        { hang: true }, { draft: { title: 'After hang', text: 'Body after hang.' } },
         { draft: { title: 'Regenerated', text: 'Regenerated body.' } }
     ];
     const posted = (i) => ({ asin: `B0POSTED0${i}`, name: `Posted ${i}`, brand: 'B', current_price: '$5', features: 'f',
         is_reviewed: true, review_title: `Posted title ${i}`, review_text: `${'A long posted review body. '.repeat(6)}#${i}`, helpful_votes: i });
+    // The replies are counted, so one answer that comes too late shifts all that follow. Only the
+    // hang needs the time limit, and it never answers: a limit of five seconds tests the same as
+    // half a second did, and either server can keep to it on a busy computer.
     const result = await both({
         mocks: async () => ({ gemini: await geminiMock(script) }),
         config: { geminiApiKey: ' test-key ', geminiDailyLimit: 16, geminiModel: 'gemini-test', geminiTemperature: 0.4, notificationsEnabled: true },
-        env: (m) => ({ AOS_GEMINI_BASE_URL: m.gemini.url, AOS_GEMINI_WAIT_SCALE: '0.002', AOS_GEMINI_TIMEOUT_MS: '500' })
+        env: (m) => ({ AOS_GEMINI_BASE_URL: m.gemini.url, AOS_GEMINI_WAIT_SCALE: '0.002', AOS_GEMINI_TIMEOUT_MS: '5000' })
     }, async (s) => {
         await s.call('POST', '/api/sync', { order_id: '888-0', date: 'January 3, 2026', total: '$5', status: 'Delivered', ship_to: 'X', items: [posted(1), posted(2), posted(3), posted(4)] });
         const items = Array.from({ length: 11 }, (_, i) => ({ asin: `B0GEMINI${String(i).padStart(2, '0')}`, name: `Gadget ${i}`, brand: 'Acme',
