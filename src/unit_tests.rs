@@ -12,6 +12,7 @@ use crate::js;
 use crate::jsdate;
 use crate::logbuf;
 use crate::notes;
+use crate::sections::Layout;
 use crate::store::{self, Store};
 use serde_json::{json, Value};
 
@@ -19,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+
+mod untidy_notes;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -469,15 +472,17 @@ fn every_line_of_a_review_comes_back() {
                     assert_eq!(items[n]["draftRating"], "4");
                     assert_eq!(items[n]["posted"], posted);
                     assert_eq!((&items[1 - n]["reviewText"], &items[1 - n]["posted"]), (&json!(""), &json!(false)));
-                    let block = saved.split(notes::REVIEW_HEADER).nth(n + 1).unwrap();
-                    assert_eq!(notes::review_in_block(block), Some(("A title".into(), text.into())));
+                    let review = notes::review_in_section(Layout::read(&saved).of(asin).unwrap());
+                    assert_eq!(review, Some(("A title".into(), text.into())));
                 }
             }
         }
         // A line that would read as another product, or as the end of this one, is changed.
-        let saved = notes::update_review_block(&note, "B0LINES001", "A title", "### Good\nLight.\n---\nCheap.", None).unwrap();
+        let text = "### Good\nLight.\n---\nCheap.\n#### 📝 My Review\n- [x] Posted to Amazon?\nLast.";
+        let saved = notes::update_review_block(&note, "B0LINES001", "A title", text, None).unwrap();
         let items = notes::parse_note(&saved, "", 0.0, &|_| None).unwrap().order["items"].clone();
-        assert_eq!(items[0]["reviewText"], "#### Good\nLight.\n- - -\nCheap.");
+        assert_eq!(items[0]["reviewText"], "#### Good\nLight.\n- - -\nCheap.\n📝 My Review\n- Posted to Amazon?\nLast.");
+        assert_eq!(items[0]["posted"], false);
         assert_eq!(items[1]["name"], "Widget B0LINES002");
         assert!(notes::update_review_block(&saved, "B0LINES002", "Second", "Words.", None).unwrap().contains("**Title:** Second"));
     }

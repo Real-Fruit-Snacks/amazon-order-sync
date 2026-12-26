@@ -334,8 +334,17 @@ it on Amazon yourself.
    app wrote, and leaves the stars alone until you have chosen a rating.
 4. On the next sync the extension finds the posted review, imports what you
    actually posted (title, text, rating) and ticks `- [x] Posted to Amazon?`.
-   Re-syncing never overwrites an existing review or a checked box. The rest
-   of the note is written anew, so keep other remarks in a note of their own.
+   Re-syncing never overwrites an existing review, a checked box or what you
+   typed next to them under **My Review**. The rest of the note is written
+   anew, so keep other remarks in a note of their own.
+
+The app knows whose review it is by the link to Amazon above it, and where it
+ends by the checkbox below it. A review can hold any text, also headings, lists
+and `---` lines. When you have deleted so much that the app cannot tell which
+product a review, a rating or a vote count belongs to, it changes nothing in
+that note. Nor does it when the note has your review of a product that the order
+no longer lists. The sync goes on with the next order, and the extension's
+activity list and the server log say what to do.
 
 The app keeps a fingerprint of each draft it writes in
 `<notesPath>/.generated-drafts.json` and compares the letters and digits. The

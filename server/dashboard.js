@@ -1574,9 +1574,11 @@ function renderReviewCard(order, item, bulkSlot, index) {
   const textInput = el('textarea', 'review-input');
   textInput.id = bodyLabel.htmlFor;
   textInput.value = edit ? edit.text : (item.reviewText || '');
-  textInput.placeholder = item.hasDraft
-    ? ''
-    : 'What worked well? What could be better?';
+  textInput.placeholder = item.unclear
+    ? 'The note does not say clearly where this review begins and ends. Put the heading and the link to Amazon back in the note.'
+    : item.hasDraft
+      ? ''
+      : 'What worked well? What could be better?';
   textInput.rows = 3;
   studio.appendChild(textInput);
 

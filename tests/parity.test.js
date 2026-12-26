@@ -67,8 +67,23 @@ const HOOKS = [
 // Where the app differs from v2.3.0 on purpose, the reference is changed the same way, so that
 // everything around the difference is still compared exactly. The app leaves the star rating to
 // the owner: v2.3.0 made one up from the product number when the note held none. It gave 4 or 5
-// stars, so the app does not take those from a template either.
+// stars, so the app does not take those from a template either. The app also keeps the parts of
+// a note apart by their links: v2.3.0 dropped an item without a number from the list of numbers,
+// so that its neighbour took its place, gave it the review of any item with the word "undefined"
+// in it, and lost features that hold a `---` line.
 const DIFFERENCES = [
+    [
+        "            .map(unescapeInlineValue)\n            .filter(Boolean);",
+        "            .map(unescapeInlineValue);"
+    ],
+    [
+        "const itemBlock = blocks.find(block => block.includes(item.asin) &&",
+        "const itemBlock = blocks.find(block => block.includes(`asin=${item.asin})`) &&"
+    ],
+    [
+        "        const blocks = content.split(/\\r?\\n---\\r?\\n/);\n\n        for (let i = 0; i < parsedAsins.length; i++) {\n            const asin = parsedAsins[i];",
+        "        const blocks = content.split(/\\r?\\n(?=### )/);\n\n        for (let i = 0; i < parsedAsins.length; i++) {\n            const asin = parsedAsins[i];\n            if (!asin) continue;"
+    ],
     [
         "                const autoRating = defaultRatingForAsin(item.asin);",
         "                const autoRating = Number((/\\*\\*Rating:\\*\\*[ \\t]*([1-3])(?!\\d)/.exec(templateReviewContent) || [])[1]) || null;"

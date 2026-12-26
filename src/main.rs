@@ -12,8 +12,10 @@ mod headless;
 mod http;
 mod js;
 mod jsdate;
+mod lists;
 mod logbuf;
 mod notes;
+mod sections;
 mod store;
 #[cfg(windows)]
 mod tray;

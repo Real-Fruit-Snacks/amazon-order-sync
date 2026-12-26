@@ -8,6 +8,7 @@ use crate::gemini::{self, Draft, ReviewItem};
 use crate::js::{self, to_str, to_str_or_empty};
 use crate::jsdate;
 use crate::notes::{self, prop, ItemExtra};
+use crate::sections::{Layout, Section};
 use crate::{elog, log};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{json, Map, Value};
@@ -711,84 +712,60 @@ impl Store {
             Some(f) => read_text(f).map_err(|e| io_msg(&e))?,
             None => String::new(),
         };
+        let layout = Layout::read(&existing);
+        let left_alone = |why: String| format!("Order-{}.md was not changed, because {}", order_id, why);
+        let placed = self.place_reviews(&layout, &items).map_err(left_alone)?;
+        let list = |field: &str| {
+            let values = notes::values(notes::frontmatter(&existing).unwrap_or_default(), field, layout.products.len());
+            values.map_err(|why| left_alone(format!("{}. Give each product one entry, then sync again.", why)))
+        };
+        let (ratings, votes, tones) = (list("rating")?, list("helpful_votes")?, list("tone")?);
 
         let context = self.update_review_context(&items);
         let mut extras = Vec::new();
-        let fm_asins = if existing.is_empty() { Vec::new() } else { notes::parse_array_field(&existing, "asin") };
 
-        for item in &items {
+        for (item, section) in items.iter().zip(placed) {
             if item.is_null() {
                 return Err("Cannot read properties of null (reading 'image')".into());
             }
             let image = self.download_image(prop(item, "image"), prop(item, "asin"));
-            let asin_s = to_str(prop(item, "asin"));
             let mut ai_review = String::new();
             let mut template_review = String::new();
-            let mut already_posted = false;
-            let mut owner_rating = None;
-
-            if !existing.is_empty() {
-                if let Some(block) = notes::product_part(&existing, &asin_s).map(|part| &existing[part]) {
-                    if let Some(own_raw) = notes::existing_review(block) {
-                        owner_rating = notes::written_rating(&own_raw);
-                        if let Some(own) = notes::own_review(&own_raw) {
-                            if !self.gemini_api_key.is_empty() && notes::is_template_draft(&own) {
-                                template_review = own;
-                            } else {
-                                ai_review = own;
-                            }
-                        }
-                    }
-                    if notes::is_posted_block(block) {
-                        already_posted = true;
-                    }
+            let written = section.map_or("", |s| s.review());
+            // The stars, and the line that has them as the owner typed it.
+            let (mut owner_rating, mut rating_line) = (notes::written_rating(written), notes::rating_line(written));
+            if let Some(own) = notes::own_review(written) {
+                if !self.gemini_api_key.is_empty() && notes::is_template_draft(&own) {
+                    template_review = own;
+                } else {
+                    ai_review = own;
                 }
             }
 
             let title_ok = js_truthy(prop(item, "review_title")) && prop(item, "review_title") != Some(&json!("Unknown"));
             let text_ok = js_truthy(prop(item, "review_text")) && prop(item, "review_text") != Some(&json!("Unknown"));
             let has_imported = js_truthy(prop(item, "is_reviewed")) && title_ok && text_ok;
-            let is_posted = has_imported || already_posted;
+            let is_posted = has_imported || section.is_some_and(|s| s.posted);
 
-            // Index of this item's ASIN in the note (strict equality: only a
-            // string ASIN can match).
+            // This item's place in the lists of the note (strict equality: only a string ASIN
+            // can match). Without a number it is the one of its section.
             let asin_index = match prop(item, "asin") {
-                Some(Value::String(a)) if !existing.is_empty() => fm_asins.iter().position(|x| x == a),
-                _ => None,
+                Some(Value::String(a)) if !a.is_empty() => layout.products.iter().position(|x| x == a),
+                _ => section.and_then(|s| s.product),
             };
-
+            let kept = |list: &[String]| asin_index.and_then(|i| list.get(i)).filter(|v| !v.is_empty()).cloned();
             let mut final_rating: Option<Value> = prop(item, "review_rating").cloned();
-            if !js_truthy(final_rating.as_ref()) && !existing.is_empty() {
-                let ratings = notes::parse_aligned_array(&existing, "rating");
-                if let Some(i) = asin_index {
-                    if let Some(r) = ratings.get(i).filter(|r| !r.is_empty()) {
-                        final_rating = Some(Value::String(r.clone()));
-                    }
-                }
+            if !js_truthy(final_rating.as_ref()) {
+                final_rating = kept(&ratings).map(Value::String).or(final_rating);
             }
-
-            let mut final_votes = notes::non_negative_int(prop(item, "helpful_votes"));
-            if final_votes.is_none() && !existing.is_empty() {
-                let votes = notes::parse_aligned_array(&existing, "helpful_votes");
-                if let Some(i) = asin_index {
-                    final_votes = notes::non_negative_int_str(votes.get(i).map(|s| s.as_str()));
-                }
-            }
-
-            let mut final_tone = String::new();
-            if !existing.is_empty() {
-                let tones = notes::parse_aligned_array(&existing, "tone");
-                if let Some(i) = asin_index {
-                    if let Some(t) = tones.get(i).filter(|t| !t.is_empty()) {
-                        final_tone = t.clone();
-                    }
-                }
-            }
+            let final_votes = notes::non_negative_int(prop(item, "helpful_votes"))
+                .or_else(|| kept(&votes).and_then(|v| notes::non_negative_int_str(Some(&v))));
+            let final_tone = kept(&tones).unwrap_or_default();
 
             if !is_posted && ai_review.is_empty() && !self.gemini_api_key.is_empty() && generate_drafts {
                 // Up to 3.1.1 the app gave its templates 4 or 5 stars itself. Lower ones are the owner's.
-                if !template_review.is_empty() {
-                    owner_rating = owner_rating.filter(|stars| *stars < 4.0);
+                if !template_review.is_empty() && owner_rating.is_some_and(|stars| stars >= 4.0) {
+                    (owner_rating, rating_line) = (None, None);
                 }
                 let asin_key = to_str_or_empty(prop(item, "asin"));
                 let top: Vec<String> = context
@@ -799,10 +776,10 @@ impl Store {
                 let kept = self.prepare_draft_record().and_then(|_| {
                     let draft = self.generate_review(&ReviewItem::from_payload(item), owner_rating, &top, "balanced", None);
                     if js_truthy(Some(&draft.text)) {
-                        let text = to_str(Some(&draft.text));
+                        let text = notes::safe_review_text(&to_str(Some(&draft.text)));
                         self.remember_generated_draft(&text)?;
                         // The rating is the owner's to give: write only one that was already there.
-                        let rating = owner_rating.map(|r| format!("**Rating:** {}\n", r)).unwrap_or_default();
+                        let rating = rating_line.as_ref().map(|line| format!("{}\n", line)).unwrap_or_default();
                         ai_review = format!("{}**Title:** {}\n**Review:** {}", rating, to_str(Some(&draft.title)), text);
                     }
                     Ok(())
@@ -825,8 +802,8 @@ impl Store {
                 format!("**Title:** {}\n**Review:** {}", t, notes::safe_review_text(&to_str_or_empty(prop(item, "review_text"))))
             } else if !ai_review.is_empty() {
                 ai_review
-            } else if let Some(r) = owner_rating {
-                notes::PLACEHOLDER.replace("**Rating:** ", &format!("**Rating:** {}", r))
+            } else if let Some(line) = rating_line {
+                notes::PLACEHOLDER.replace("**Rating:** ", &line)
             } else {
                 notes::PLACEHOLDER.to_string()
             };
@@ -841,6 +818,9 @@ impl Store {
                 }),
                 helpful_votes: final_votes,
                 tone: final_tone,
+                above: section.map_or("", |s| s.above).into(),
+                remark: section.map_or("", |s| s.remark).into(),
+                below: section.map_or("", |s| s.below).into(),
             });
         }
 
@@ -874,6 +854,61 @@ impl Store {
             target.parent().and_then(|dir| dir.strip_prefix(self.vault_path("Orders")).ok()).map_or(0, |rel| rel.components().count());
         let content = notes::build_note(payload, &extras, depth, &self.marketplace);
         self.write_markdown_atomic(&target, &content).map_err(|e| io_msg(&e))
+    }
+
+    /// The section of each item in the note as it is. Fails when the new note would lose
+    /// something of the owner's, or could give it to another product.
+    fn place_reviews<'a, 'n>(&self, layout: &'a Layout<'n>, items: &[Value]) -> Result<Vec<Option<&'a Section<'n>>>, String> {
+        let place = |(n, item): (usize, &Value)| {
+            let asin = to_str_or_empty(prop(item, "asin"));
+            if !asin.is_empty() {
+                return layout.section(&asin);
+            }
+            // An item without a number has only its place.
+            let same_place = layout.products.len() == items.len() && layout.products[n].is_empty();
+            layout.sections.iter().find(|s| same_place && s.product == Some(n))
+        };
+        let placed: Vec<_> = items.iter().enumerate().map(place).collect();
+        const UNCLEAR: &str = "it is not clear which product a review in it belongs to. \
+             Put the heading and the link to Amazon of each product back, then sync again.";
+        // A section with the link or in the place of one product, and with the heading of another.
+        let name = |item: &Value| js::trim(&to_str(prop(item, "name"))).to_string();
+        for (item, section) in items.iter().zip(&placed) {
+            let misplaced = |s: &&Section| s.name != name(item) && items.iter().any(|other| s.name == name(other));
+            if section.filter(misplaced).is_some() {
+                return Err(UNCLEAR.into());
+            }
+        }
+        let features: HashSet<String> =
+            items.iter().flat_map(|i| to_str(prop(i, "features")).lines().map(|l| l.trim().to_string()).collect::<Vec<_>>()).collect();
+        for section in &layout.sections {
+            let is_placed = placed.iter().flatten().any(|s| std::ptr::eq(*s, section));
+            let words = section.loose.lines().map(str::trim).any(|l| !l.is_empty() && l != "---" && !features.contains(l));
+            if words && (is_placed || section.product.is_some()) {
+                return Err(format!(
+                    "the line \"{}\" is missing above a review in it. Put it back, then sync again.",
+                    notes::REVIEW_HEADER
+                ));
+            }
+            if is_placed && section.clear || !is_placed && placed.iter().flatten().any(|s| section.is_copy_of(s)) {
+                continue;
+            }
+            let own = || match notes::own_review(section.review()) {
+                Some(review) => section.posted || !self.draft_record().is_unedited(&notes::review_text(&review)),
+                None => section.posted || notes::rating_line(section.review()).is_some(),
+            };
+            if !words && [section.above, section.remark, section.below].iter().all(|s| s.is_empty()) && !own() {
+                continue;
+            }
+            return Err(match section.product.map(|n| &layout.products[n]) {
+                Some(asin) if section.clear => format!(
+                    "it has your review of {}, which this sync does not list. Move that review to a note of its own, then sync again.",
+                    asin
+                ),
+                _ => UNCLEAR.into(),
+            });
+        }
+        Ok(placed)
     }
 
     // ------------------------------------------------------------------
@@ -970,9 +1005,8 @@ impl Store {
         let mut keys = IndexSet::new();
         for file in self.walk_orders().into_iter().filter(|f| f.to_string_lossy().ends_with(".md")) {
             let content = read_text(&file).map_err(|e| format!("{} cannot be read ({}).", file_name_str(&file), io_msg(&e)))?;
-            for block in content.split(notes::REVIEW_HEADER).skip(1).filter(|block| !notes::is_posted_block(block)) {
-                keys.extend(notes::review_in_block(block).and_then(|(_, text)| notes::draft_key(&text)));
-            }
+            let unposted = Layout::read(&content).sections.into_iter().filter(|s| !s.posted);
+            keys.extend(unposted.filter_map(|s| notes::draft_key(&notes::review_text(s.review()))));
         }
         Ok(keys)
     }
@@ -1112,12 +1146,7 @@ impl Store {
         }
         let file = self.find_order_file(id)?;
         let content = read_text(&file).ok()?;
-        let fm = notes::frontmatter(&content)?;
-        if !notes::parse_array_field(&fm, "asin").iter().any(|a| a == asin) {
-            return None;
-        }
-        notes::find_item_block(&content, asin)?;
-        Some((file, content))
+        notes::listed_asins(&content).contains(asin).then_some((file, content))
     }
 
     /// The most recently modified note whose frontmatter lists the ASIN. Its callers write to
@@ -1130,8 +1159,7 @@ impl Store {
             }
             let Ok(content) = read_text(&file) else { continue };
             let Ok(md) = std::fs::metadata(&file) else { continue };
-            let Some(fm) = notes::frontmatter(&content) else { continue };
-            if !notes::parse_array_field(&fm, "asin").iter().any(|a| a == asin) {
+            if !notes::listed_asins(&content).contains(asin) {
                 continue;
             }
             let mt = mtime_ms(&md);

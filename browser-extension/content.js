@@ -1128,7 +1128,8 @@ async function extractAndSyncOrdersPass(isAuto, restored) {
                 sentCount++;
                 logStatus(`[Server] Successfully synced Order ${orderId}!`);
             } else {
-                logStatus(`[Server] Failed to sync Order ${orderId} (HTTP status ${syncResponse.status}).`);
+                const why = await syncResponse.json().then(body => body.error, () => '');
+                logStatus(`[Server] Failed to sync Order ${orderId} (HTTP status ${syncResponse.status}). ${why || ''}`.trim());
             }
 
             // v1.7.0 (§18.2): maxOrders cap — stop after N orders POSTed; the

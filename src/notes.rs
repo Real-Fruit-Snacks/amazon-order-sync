@@ -2,7 +2,9 @@
 //! back, and the in-place edits (review block, checkbox, frontmatter arrays).
 //! Pure functions; the store does the file work.
 
-use crate::js::{self, find, re, to_str, to_str_or_empty, Match};
+use crate::js::{self, find, re, to_str, to_str_or_empty};
+use crate::lists::{self, Field};
+use crate::sections::{Layout, Section};
 use serde_json::{json, Map, Value};
 
 pub const REVIEW_HEADER: &str = "#### 📝 My Review";
@@ -15,194 +17,37 @@ pub fn prop<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 // ---------------------------------------------------------------------------
-// JS replacement patterns ($$, $&, $`, $', $n) for string replacements
-// ---------------------------------------------------------------------------
-
-pub fn expand_replacement(repl: &str, m: &Match, s: &str) -> String {
-    let b: Vec<char> = repl.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == '$' && i + 1 < b.len() {
-            let n = b[i + 1];
-            match n {
-                '$' => {
-                    out.push('$');
-                    i += 2;
-                    continue;
-                }
-                '&' => {
-                    out.push_str(m.text(s));
-                    i += 2;
-                    continue;
-                }
-                '`' => {
-                    out.push_str(&s[..m.start]);
-                    i += 2;
-                    continue;
-                }
-                '\'' => {
-                    out.push_str(&s[m.end..]);
-                    i += 2;
-                    continue;
-                }
-                d if d.is_ascii_digit() => {
-                    let groups = m.groups.len() - 1;
-                    // Two-digit group first when it exists.
-                    if i + 2 < b.len() && b[i + 2].is_ascii_digit() {
-                        let nn = (d as usize - '0' as usize) * 10 + (b[i + 2] as usize - '0' as usize);
-                        if nn >= 1 && nn <= groups {
-                            out.push_str(m.group(s, nn).unwrap_or(""));
-                            i += 3;
-                            continue;
-                        }
-                    }
-                    let n1 = d as usize - '0' as usize;
-                    if n1 >= 1 && n1 <= groups {
-                        out.push_str(m.group(s, n1).unwrap_or(""));
-                        i += 2;
-                        continue;
-                    }
-                }
-                _ => {}
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    out
-}
-
-/// `s.replace(regex, string)` for the first match, with JS `$` patterns.
-pub fn replace_first(src: &str, flags: &str, s: &str, repl: &str) -> String {
-    let r = re(src, flags);
-    match find(r, s) {
-        Some(m) => {
-            let mut out = s[..m.start].to_string();
-            out.push_str(&expand_replacement(repl, &m, s));
-            out.push_str(&s[m.end..]);
-            out
-        }
-        None => s.to_string(),
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Frontmatter arrays
 // ---------------------------------------------------------------------------
 
-/// Split the inside of an inline `[ ... ]` array on commas outside quotes.
-fn split_inline_array(inner: &str) -> Vec<String> {
-    let chars: Vec<char> = inner.chars().collect();
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut quote = '\0';
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
-        if in_quotes {
-            if ch == '\\' && i + 1 < chars.len() {
-                current.push(ch);
-                current.push(chars[i + 1]);
-                i += 2;
-                continue;
-            }
-            if ch == quote {
-                in_quotes = false;
-            }
-            current.push(ch);
-        } else if (ch == '"' || ch == '\'') && js::trim(&current).is_empty() {
-            in_quotes = true;
-            quote = ch;
-            current.push(ch);
-        } else if ch == ',' {
-            parts.push(std::mem::take(&mut current));
-        } else {
-            current.push(ch);
-        }
-        i += 1;
-    }
-    parts.push(current);
-    parts
+/// The entries of a list that are not empty, from a note or its properties.
+pub fn parse_array_field(text: &str, field: &str) -> Vec<String> {
+    parse_aligned_array(text, field).into_iter().filter(|v| !v.is_empty()).collect()
 }
 
-/// Quote-aware: finds `field: [` and the matching `]` outside double quotes.
-fn extract_inline_array_inner<'a>(content: &'a str, field: &str) -> Option<&'a str> {
-    let head = find(re(&format!(r"{}:\s*\[", field), ""), content)?;
-    let start = head.end;
-    let b = content.as_bytes();
-    let mut in_quotes = false;
-    let mut i = start;
-    while i < b.len() {
-        let ch = b[i];
-        if in_quotes {
-            if ch == b'\\' && i + 1 < b.len() {
-                // Skip the escaped character (a whole UTF-8 sequence).
-                i += 1;
-                while i + 1 < b.len() && !content.is_char_boundary(i + 1) {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            if ch == b'"' {
-                in_quotes = false;
-            }
-        } else if ch == b'"' {
-            in_quotes = true;
-        } else if ch == b']' {
-            return Some(&content[start..i]);
-        }
-        i += 1;
+/// Every entry of a list, with the empty ones in their places.
+pub fn parse_aligned_array(text: &str, field: &str) -> Vec<String> {
+    match lists::field(frontmatter(text).unwrap_or(text), field) {
+        Field::List(list) => list.entries,
+        _ => Vec::new(),
     }
-    None
 }
 
-/// The text of one list entry: the quotes around it go, the ones inside it stay.
-fn entry_text(raw: &str) -> String {
-    let s = js::trim(raw);
-    if let Some(inner) = s.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
-        let plain = js::replace_with(re(r"\\(.)", "g"), inner, true, |m, s| m.group(s, 1).unwrap_or("").to_string());
-        return js::trim(&plain).to_string();
+/// One value of a list for each of `count` products. Fails when nobody can tell which value
+/// belongs to which product, because the list has more or fewer.
+pub fn values(properties: &str, field: &str, count: usize) -> Result<Vec<String>, String> {
+    let entries = match lists::field(properties, field) {
+        Field::Missing => Vec::new(),
+        Field::List(list) => list.entries,
+        Field::Unreadable => return Err(format!("its list \"{}\" cannot be read", field)),
+    };
+    if entries.len() == count {
+        return Ok(entries);
     }
-    if let Some(inner) = s.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')) {
-        return js::trim(&inner.replace("''", "'")).to_string();
+    if entries.iter().all(|v| v.is_empty() || v == "0") {
+        return Ok(vec![String::new(); count]);
     }
-    s.to_string()
-}
-
-/// Every entry of a list, written as `field: [a, b]` or, as some editors write it back, as one
-/// `- a` line for each entry.
-fn list_entries(content: &str, field: &str) -> Option<Vec<String>> {
-    if let Some(inner) = extract_inline_array_inner(content, field) {
-        let entries = if js::trim(inner).is_empty() { Vec::new() } else { split_inline_array(inner) };
-        return Some(entries.iter().map(|p| entry_text(p)).collect());
-    }
-    let lines = find(re(&format!(r"^{}:\s*\r?\n((?:[ \t]*-(?:[ \t]+.*)?\r?(?:\n|$))*)", field), "m"), content)?;
-    let lines = lines.group(content, 1).unwrap_or("").lines();
-    Some(lines.map(|l| entry_text(js::trim(l).strip_prefix('-').unwrap_or(""))).collect())
-}
-
-/// Filtering parser: drops empty entries. Only for existence checks and the
-/// `asin` array (which never has empty entries).
-pub fn parse_array_field(content: &str, field: &str) -> Vec<String> {
-    if let Some(entries) = list_entries(content, field) {
-        return entries.into_iter().filter(|v| !v.is_empty()).collect();
-    }
-    let single = re(&format!(r#"^{}:\s*['"]?(.*?)['"]?\s*\r?$"#, field), "m");
-    if let Some(m) = find(single, content) {
-        let v = m.group(content, 1).unwrap_or("");
-        if !v.starts_with('[') {
-            return vec![js::trim(v).to_string()];
-        }
-    }
-    Vec::new()
-}
-
-/// Alignment-preserving parser for fields that hold "" entries.
-pub fn parse_aligned_array(content: &str, field: &str) -> Vec<String> {
-    list_entries(content, field).unwrap_or_default()
+    Err(format!("its lists \"asin\" and \"{}\" are not equally long", field))
 }
 
 /// One double-quoted YAML value: CR/LF become a space, `\` and `"` escaped.
@@ -368,7 +213,10 @@ pub fn image_path_from_url(url: Option<&Value>, asin: Option<&Value>) -> Option<
 /// Changes the lines of a review that would end it, or start another product, in a note.
 pub fn safe_review_text(s: &str) -> String {
     let s = js::replace_str(re(r"^[ \t]*-{3,}[ \t]*$", "gm"), s, true, "- - -");
-    js::replace_str(re(r"^###(?=\s)", "gm"), &s, true, "####")
+    let s = js::replace_str(re(r"^###(?=\s)", "gm"), &s, true, "####");
+    let s = js::replace_str(re(r"^####[ \t]*(?=📝 My Review)", "gm"), &s, true, "");
+    let checkbox = re(r"^([ \t]*[-*+][ \t]*)\[[^\]\n]*\][ \t]*(?=Posted to Amazon\?)", "gm");
+    js::replace_with(checkbox, &s, true, |m, s| m.group(s, 1).unwrap_or("").to_string())
 }
 
 pub fn without_placeholder(block: &str) -> String {
@@ -377,9 +225,27 @@ pub fn without_placeholder(block: &str) -> String {
     js::trim(&out).to_string()
 }
 
+/// A rating as people write one: `4`, `4/5`, `4 out of 5 stars`, `4 ★` or `★★★★☆`.
+const RATING: &str = r"\*\*Rating:\*\*[ \t]*((?:[\d.,\/]+[ \t]*(?:(?:out[ \t]+)?of[ \t]*\d+)?)?[ \t]*(?:[Ss]tars?\b|[★☆⭐\uFE0F]+)?)";
+
 /// The star rating written in a review, if there is one.
 pub fn written_rating(review: &str) -> Option<f64> {
-    find(re(r"\*\*Rating:\*\*[ \t]*([1-5])(?!\d)", ""), review).and_then(|m| m.group(review, 1).and_then(|r| r.parse().ok()))
+    js::find_all(re(RATING, "g"), review).iter().find_map(|m| {
+        let rating = m.group(review, 1).unwrap_or("");
+        if let Some(number) = find(re(r"^([1-5])(?!\d)(?:[.,]\d+)?[ \t]*(?:(?:\/|(?:out[ \t]+)?of)[ \t]*(\d+))?", ""), rating) {
+            // Four of ten is not four stars.
+            let out_of_five = number.group(rating, 2).is_none_or(|n| n == "5");
+            return number.group(rating, 1).filter(|_| out_of_five)?.parse().ok();
+        }
+        let stars = rating.chars().filter(|c| matches!(c, '★' | '⭐')).count();
+        (rating.starts_with(['★', '⭐']) && stars <= 5).then_some(stars as f64)
+    })
+}
+
+/// The line with the rating as it is written, when something is.
+pub fn rating_line(review: &str) -> Option<String> {
+    let lines = js::find_all(re(RATING, "g"), review);
+    lines.iter().find(|m| !js::trim(m.group(review, 1).unwrap_or("")).is_empty()).map(|m| js::trim(m.text(review)).to_string())
 }
 
 /// Identifies a draft by its words, so that spacing, punctuation and capitals do not count as
@@ -406,7 +272,7 @@ pub fn own_review(section: &str) -> Option<String> {
         words.replace_range(found.start..found.end, "");
         Some(text)
     };
-    let rating = take(r"^\*\*Rating:\*\*[ \t]*[\d.,\/]*[ \t]*(?:stars?|[★☆⭐]+)?");
+    let rating = take(&format!("^{}", RATING));
     let title = take(r"^\*\*Title:\*\*.*$").filter(|line| line != "**Title:**");
     take(r"\*\*Review:\*\*");
     let words = js::trim(&words);
@@ -466,6 +332,10 @@ pub struct ItemExtra {
     pub rating: Option<Value>,
     pub helpful_votes: Option<f64>,
     pub tone: String,
+    /// What the owner typed around the review: above the link, behind the checkbox and below it.
+    pub above: String,
+    pub remark: String,
+    pub below: String,
 }
 
 fn nullish(v: &Option<Value>) -> bool {
@@ -519,17 +389,22 @@ pub fn build_note(payload: &Value, extras: &[ItemExtra], depth: usize, marketpla
             href.insert_str(0, &"../".repeat(depth));
         }
         let review = extra.review.clone().unwrap_or_else(|| PLACEHOLDER.to_string());
+        let above = if extra.above.is_empty() { String::new() } else { format!("{}\n\n", extra.above) };
+        let below = if extra.below.is_empty() { String::new() } else { format!("\n{}\n", extra.below) };
         items_content.push_str(&format!(
-            "\n### {}\n\n![image]({})\n\n#### Features\n{}\n\n{}\n{}(https://www.{}/review/create-review?asin={})\n\n{}\n- [{}] Posted to Amazon?\n\n---\n",
+            "\n### {}\n\n![image]({})\n\n#### Features\n{}\n\n{}\n{}{}(https://www.{}/review/create-review?asin={})\n\n{}\n- [{}] Posted to Amazon?{}\n{}\n---\n",
             to_str(prop(item, "name")),
             href,
             to_str(prop(item, "features")),
             REVIEW_HEADER,
+            above,
             REVIEW_LINK,
             marketplace,
             to_str(prop(item, "asin")),
             review,
             if posted { "x" } else { " " },
+            extra.remark,
+            below,
         ));
     }
     let votes_line = if any_votes { format!("helpful_votes: [{}]\n", votes_out.join(", ")) } else { String::new() };
@@ -577,48 +452,18 @@ pub fn scalar_field(fm: &str, name: &str) -> String {
     }
 }
 
-pub fn frontmatter(content: &str) -> Option<String> {
-    let m = find(re(r"^---\r?\n([\s\S]*?)\r?\n---", ""), content)?;
-    Some(m.group(content, 1).unwrap_or("").to_string())
-}
-
-/// The head of a note and its one-line `asin: [...]` list, as the review lookup reads them.
-pub fn inline_asins(content: &str) -> (&str, Vec<String>) {
-    let Some(head) = find(re(r"---[\s\S]*?---", ""), content) else { return ("", Vec::new()) };
-    let head = head.text(content);
-    let Some(list) = find(re(r"asin:\s*\[(.*?)\]", ""), head) else { return (head, Vec::new()) };
-    (head, list.group(head, 1).unwrap_or("").split(',').map(|s| js::trim(s).replace('"', "")).collect())
-}
-
-/// Where a product stands in the list of a note, as the review lookup reads it.
-pub fn asin_position(content: &str, asin: &str) -> Option<usize> {
-    let (head, list) = inline_asins(content);
-    if head.contains(&format!("\"{}\"", asin)) {
-        if let Some(i) = list.iter().position(|a| a == asin) {
-            return Some(i);
-        }
-    }
-    parse_array_field(&frontmatter(content)?, "asin").iter().position(|a| a == asin)
+/// The properties at the top of a note.
+pub fn frontmatter(content: &str) -> Option<&str> {
+    lists::properties(content).map(|r| &content[r])
 }
 
 /// Every product number a lookup can find in a note.
 pub fn listed_asins(content: &str) -> std::collections::HashSet<String> {
-    let mut asins: std::collections::HashSet<String> = inline_asins(content).1.into_iter().collect();
-    asins.extend(frontmatter(content).map(|fm| parse_array_field(&fm, "asin")).unwrap_or_default());
-    asins
+    frontmatter(content).map(|fm| parse_array_field(fm, "asin")).unwrap_or_default().into_iter().collect()
 }
 
 pub fn parse_order_date(s: &str) -> Option<f64> {
     crate::jsdate::parse(&s.replacen("Ordered on ", "", 1))
-}
-
-const POSTED_RE: &str = r"- \[\s*[xX]\s*\]\s*Posted to Amazon\?";
-
-/// What follows the text of a review: the checkbox, or the line between two products.
-const REVIEW_END: &str = r"(?=\r?\n(?:- \[[^\]\n]*\]\s*)?Posted to Amazon\?|\r?\n---[ \t]*(?:\r?\n|$)|$)";
-
-pub fn is_posted_block(block: &str) -> bool {
-    js::test(re(POSTED_RE, ""), block)
 }
 
 pub struct ParsedNote {
@@ -629,39 +474,27 @@ pub struct ParsedNote {
 /// One note -> the /api/orders order object (no absolute paths).
 pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn Fn(&str) -> Option<String>) -> Option<ParsedNote> {
     let fm = frontmatter(content)?;
-    let asins = parse_array_field(&fm, "asin");
-    let brands = parse_aligned_array(&fm, "brand");
-    let prices = parse_aligned_array(&fm, "price");
-    let ratings = parse_aligned_array(&fm, "rating");
-    let urls = parse_aligned_array(&fm, "url");
-    let revieweds = parse_aligned_array(&fm, "reviewed");
-    let votes = parse_aligned_array(&fm, "helpful_votes");
-    let tones = parse_aligned_array(&fm, "tone");
-    let date_str = scalar_field(&fm, "date");
+    let layout = Layout::read(content);
+    let list = |field: &str| values(fm, field, layout.products.len()).unwrap_or_default();
+    let (brands, prices, ratings, urls) = (list("brand"), list("price"), list("rating"), list("url"));
+    let (revieweds, votes, tones) = (list("reviewed"), list("helpful_votes"), list("tone"));
+    let date_str = scalar_field(fm, "date");
     let parsed_date = parse_order_date(&date_str);
 
-    let items_area = match find(re(r"##\s*📦\s*Items\r?\n([\s\S]*)$", ""), content) {
-        Some(m) => m.group(content, 1).unwrap_or("").to_string(),
-        None => content.to_string(),
-    };
-    let blocks: Vec<String> =
-        js::split(re(r"\r?\n(?=###\s)", ""), &items_area).into_iter().filter(|b| js::test(re(r"^###\s", ""), b)).collect();
-
-    let get = |v: &Vec<String>, i: usize| v.get(i).cloned().unwrap_or_default();
+    let get = |v: &Vec<String>, i: Option<usize>| i.and_then(|i| v.get(i)).cloned().unwrap_or_default();
     let mut items = Vec::new();
-    for (i, block) in blocks.iter().enumerate() {
-        let asin = get(&asins, i);
-        let name = find(re(r"^###\s+(.+)$", "m"), block).map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string());
-        let title = find(re(r"\*\*Title:\*\*\s*(.+)", ""), block).map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string());
-        let review_text = find(re(&format!(r"\*\*Review:\*\*[ \t]*([\s\S]*?){}", REVIEW_END), ""), block)
-            .map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string())
-            .unwrap_or_default();
-        let draft_rating = find(re(r"\*\*Rating:\*\*\s*([1-5])(?!\d)", ""), block).map(|m| m.group(block, 1).unwrap_or("").to_string());
+    for section in &layout.sections {
+        let i = section.product;
+        let asin = get(&layout.products, i);
+        // Words that may be another product's are not shown as this one's.
+        let review = if section.clear { section.review() } else { "" };
+        let (title, review_text) = title_and_text(review);
+        let draft_rating = written_rating(review).map(js::num_to_string);
         let image = if asin.is_empty() { Value::Null } else { image_for(&asin).map(Value::String).unwrap_or(Value::Null) };
-        let hv = non_negative_int_str(votes.get(i).map(|s| s.as_str())).unwrap_or(0.0);
+        let hv = non_negative_int_str(Some(&get(&votes, i))).unwrap_or(0.0);
         let mut it = Map::new();
         it.insert("asin".into(), json!(asin));
-        it.insert("name".into(), json!(name.unwrap_or_else(|| asin.clone())));
+        it.insert("name".into(), json!(if section.name.is_empty() || !section.clear { &asin } else { section.name }));
         it.insert("brand".into(), json!(get(&brands, i)));
         it.insert("price".into(), json!(get(&prices, i)));
         it.insert("helpfulVotes".into(), js::jnum(hv));
@@ -670,19 +503,22 @@ pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn 
         it.insert("draftRating".into(), json!(draft_rating.unwrap_or_default()));
         it.insert("url".into(), json!(get(&urls, i)));
         it.insert("image".into(), image);
-        it.insert("reviewed".into(), json!(revieweds.get(i).map(|s| s == "true").unwrap_or(false)));
+        it.insert("reviewed".into(), json!(get(&revieweds, i) == "true"));
         it.insert("hasDraft".into(), json!(!review_text.is_empty()));
-        it.insert("posted".into(), json!(is_posted_block(block)));
-        it.insert("reviewTitle".into(), json!(title.unwrap_or_default()));
+        it.insert("posted".into(), json!(section.posted && section.clear));
+        it.insert("reviewTitle".into(), json!(title));
         it.insert("reviewText".into(), json!(review_text));
+        if !section.clear {
+            it.insert("unclear".into(), json!(true));
+        }
         items.push(Value::Object(it));
     }
     let mut o = Map::new();
-    o.insert("orderId".into(), json!(scalar_field(&fm, "order_id")));
+    o.insert("orderId".into(), json!(scalar_field(fm, "order_id")));
     o.insert("date".into(), json!(date_str));
-    o.insert("total".into(), json!(scalar_field(&fm, "total")));
-    o.insert("status".into(), json!(scalar_field(&fm, "status")));
-    o.insert("shipTo".into(), json!(scalar_field(&fm, "ship_to")));
+    o.insert("total".into(), json!(scalar_field(fm, "total")));
+    o.insert("status".into(), json!(scalar_field(fm, "status")));
+    o.insert("shipTo".into(), json!(scalar_field(fm, "ship_to")));
     o.insert("path".into(), json!(rel_path));
     o.insert("modified".into(), js::jnum(modified));
     o.insert("items".into(), Value::Array(items));
@@ -693,64 +529,20 @@ pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn 
 // Editing a note
 // ---------------------------------------------------------------------------
 
-pub struct ItemBlock {
-    pub index: usize,
-    pub start: usize,
-    pub end: usize,
+/// The title and the words of a review, without its rating.
+fn title_and_text(review: &str) -> (String, String) {
+    let part = |pattern: &str| find(re(pattern, ""), review).map_or("", |m| js::trim(m.group(review, 1).unwrap_or("")));
+    (part(r"\*\*Title:\*\*[ \t]*(.+)").to_string(), part(r"\*\*Review:\*\*([\s\S]*)$").to_string())
 }
 
-/// The item's section: its index in the asin array -> the i-th `### ` heading.
-pub fn find_item_block(md: &str, asin: &str) -> Option<ItemBlock> {
-    let fm = frontmatter(md)?;
-    let asins = parse_array_field(&fm, "asin");
-    let index = asins.iter().position(|a| a == asin)?;
-    let headings: Vec<usize> = js::find_all(re(r"^### .+$", "gm"), md).iter().map(|m| m.start).collect();
-    if index >= headings.len() {
-        return None;
-    }
-    let start = headings[index];
-    let end = if index + 1 < headings.len() { headings[index + 1] } else { md.len() };
-    Some(ItemBlock { index, start, end })
+/// The words of a review, without its title and rating.
+pub fn review_text(review: &str) -> String {
+    title_and_text(review).1
 }
 
-/// Where the review text sits inside an item block: (start, end).
-fn review_span(block: &str) -> Option<(usize, usize)> {
-    let header_idx = block.find(REVIEW_HEADER)?;
-    let mut search_start = header_idx + REVIEW_HEADER.len();
-    if let Some(link_idx) = js::index_of(block, REVIEW_LINK, header_idx) {
-        search_start = match js::index_of(block, "\n", link_idx) {
-            Some(eol) => eol + 1,
-            None => link_idx + REVIEW_LINK.len(),
-        };
-    }
-    let end = match js::index_of(block, "Posted to Amazon?", search_start) {
-        Some(posted_idx) => match js::last_index_of(block, "- [", posted_idx) {
-            Some(cb) if cb >= search_start => cb,
-            _ => posted_idx,
-        },
-        // Someone deleted the line with the checkbox. The review goes on to the end of the product.
-        None => js::find_at(re(r"\r?\n---[ \t]*(?:\r?\n|$)", ""), block, search_start).map_or(block.len(), |m| m.start),
-    };
-    Some((search_start, end))
-}
-
-/// The review text currently in an item block (between the link line and
-/// the checkbox), trimmed. Used by re-sync to keep what the user wrote.
-pub fn existing_review(block: &str) -> Option<String> {
-    let (a, b) = review_span(block)?;
-    if b < a {
-        return Some(String::new());
-    }
-    Some(js::trim(&block[a..b]).to_string())
-}
-
-/// The title and text of the review that `block` starts with, as the review form gets them.
-/// None while it is empty.
-pub fn review_in_block(block: &str) -> Option<(String, String)> {
-    let title = find(re(r"\*\*Title:\*\*\s*(.+)", ""), block)?;
-    let text = find(re(&format!(r"\*\*Review:\*\*\s*([\s\S]*?){}", REVIEW_END), ""), block)?;
-    let title = js::trim(title.group(block, 1).unwrap_or("")).to_string();
-    let text = js::trim(text.group(block, 1).unwrap_or("")).to_string();
+/// The title and text of a review, as the review form gets them. None while one is empty.
+pub fn review_in_section(section: &Section) -> Option<(String, String)> {
+    let (title, text) = title_and_text(section.review());
     let written = !title.is_empty() && !text.is_empty() && !text.contains("Write your review for this item below");
     written.then_some((title, text))
 }
@@ -758,72 +550,38 @@ pub fn review_in_block(block: &str) -> Option<(String, String)> {
 pub fn update_review_block(md: &str, asin: &str, title: &str, text: &str, rating: Option<f64>) -> Option<String> {
     let title = js::replace_str(re(r"\r?\n", "g"), &safe_review_text(title), true, " ");
     let text = safe_review_text(text);
-    let loc = find_item_block(md, asin)?;
-    let block = &md[loc.start..loc.end];
-    let (search_start, end) = review_span(block)?;
+    let layout = Layout::read(md);
+    let section = layout.of(asin)?;
     let rating_line = match rating {
         Some(r) => Some(format!("**Rating:** {}", normalize_rating(r))),
-        None => {
-            let seg = if end >= search_start { &block[search_start..end] } else { "" };
-            find(re(r"^\*\*Rating:\*\*[^\n]*$", "m"), seg).map(|m| m.text(seg).to_string())
-        }
+        None => find(re(r"^\*\*Rating:\*\*[^\n]*$", "m"), section.review()).map(|m| m.text(section.review()).to_string()),
     };
-    let new_review = format!("\n{}**Title:** {}\n**Review:** {}\n", rating_line.map(|l| l + "\n").unwrap_or_default(), title, text);
-    // block.slice(0, a) + new + block.slice(b): JS slices clamp, so b < a
-    // repeats the overlap like JS does.
-    let new_block = format!("{}{}{}", &block[..search_start], new_review, &block[end..]);
-    Some(format!("{}{}{}", &md[..loc.start], new_block, &md[loc.end..]))
+    section.with_review(&format!("{}**Title:** {}\n**Review:** {}", rating_line.map(|l| l + "\n").unwrap_or_default(), title, text))
 }
 
+/// Put one value into a list. None when the list does not have a value for each product, or
+/// cannot be read: writing it back would move or lose the others.
 pub fn set_frontmatter_array_value(md: &str, field: &str, asin: &str, value: &str) -> Option<String> {
-    let m = find(re(r"^---\r?\n([\s\S]*?)(\r?\n)---", ""), md)?;
-    let fm = m.group(md, 1).unwrap_or("");
-    let nl = m.group(md, 2).unwrap_or("\n");
-    let asins = parse_array_field(fm, "asin");
+    let at = lists::properties(md)?;
+    let fm = &md[at.clone()];
+    let asins = parse_aligned_array(fm, "asin");
     let index = asins.iter().position(|a| a == asin)?;
-    let existing = parse_aligned_array(fm, field);
-    let mut values: Vec<String> = (0..asins.len()).map(|i| existing.get(i).cloned().unwrap_or_default()).collect();
+    let mut values = values(fm, field, asins.len()).ok()?;
     values[index] = value.to_string();
     let line = format!("{}: [{}]", field, values.iter().map(|v| yaml_escape(v)).collect::<Vec<_>>().join(", "));
-    // The old list is its line and any `- entry` lines below it.
-    let new_fm = match find(re(&format!(r"^{}:.*(?:\r?\n[ \t]*-(?:[ \t]+.*)?(?=\r?\n|$))*", field), "m"), fm) {
-        Some(old) => format!("{}{}{}", &fm[..old.start], line, &fm[old.end..]),
-        None => format!("{}{}{}", fm, nl, line),
-    };
-    Some(format!("{}---{}{}{}---{}", &md[..m.start], nl, new_fm, nl, &md[m.end..]))
-}
-
-/// The part of a note with the review of one product: the first one between `---` lines that has
-/// its number and a review section. A note without the number there, because someone deleted
-/// the link, has the product at its place in the list.
-pub fn product_part(content: &str, asin: &str) -> Option<std::ops::Range<usize>> {
-    let mut start = 0;
-    let lines = js::find_all(re(r"\r?\n---\r?\n", ""), content);
-    for (end, next) in lines.iter().map(|m| (m.start, m.end)).chain([(content.len(), content.len())]) {
-        let part = &content[start..end];
-        if part.contains(asin) && part.contains(REVIEW_HEADER) {
-            return Some(start..end);
-        }
-        start = next;
+    let mut out = md.to_string();
+    match lists::field(fm, field) {
+        Field::List(old) => out.replace_range(at.start + old.range.start..at.start + old.range.end, &line),
+        _ => out.insert_str(at.end, &format!("{}{}", if md[at.end..].starts_with('\r') { "\r\n" } else { "\n" }, line)),
     }
-    find_item_block(content, asin).map(|b| b.start..b.end)
+    Some(out)
 }
 
 /// Tick or clear the checkbox of a product. Returns (new content, changed).
 pub fn set_checkbox(content: &str, asin: &str, posted: bool) -> (String, bool) {
-    let Some(part) = product_part(content, asin) else { return (content.to_string(), false) };
-    let old = &content[part.clone()];
-    let wanted = if posted { "x" } else { " " };
-    let mut new = replace_first(r"- \[[ xX]\](\s*Posted to Amazon\?)", "", old, &format!("- [{}]$1", wanted));
-    if posted && !is_posted_block(&new) {
-        // Someone deleted the checkbox, or the whole line.
-        if let Some((_, end)) = review_span(old) {
-            let line = if old[end..].starts_with("Posted to Amazon?") { "- [x] " } else { "\n- [x] Posted to Amazon?" };
-            new = format!("{}{}{}", &old[..end], line, &old[end..]);
-        }
-    }
-    let changed = new != old;
-    (format!("{}{}{}", &content[..part.start], new, &content[part.end..]), changed)
+    let new = Layout::read(content).of(asin).and_then(|section| section.with_checkbox(posted)).unwrap_or_else(|| content.to_string());
+    let changed = new != content;
+    (new, changed)
 }
 
 // ---------------------------------------------------------------------------
