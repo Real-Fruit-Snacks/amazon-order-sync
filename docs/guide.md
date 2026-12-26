@@ -90,12 +90,13 @@ bypass the lock entirely (dev/tests).
 
 ### Performance at scale
 
-The server keeps an incremental per-file parse cache for your notes: each
-scan walks the note tree (cheap) and re-parses only notes that are new,
-changed (mtime/size), or deleted — a single write no longer re-parses every
-note. With thousands of backfilled orders, `/api/orders` and the headless
-review-checker stay fast and the event loop stays responsive mid-sync.
-Correctness is unchanged: after any write, the next read reflects it.
+The server remembers what it read from your notes. Each refresh lists the
+folders and reads only notes that are new or have another size or date, and
+those the app has written itself. With thousands of imported orders the
+dashboard stays fast during a sync.
+
+It never remembers where a note is: before each change it looks in the folders
+again, so you can move and rename folders while the app runs.
 
 ### Gemini API key
 
@@ -333,7 +334,8 @@ it on Amazon yourself.
    app wrote, and leaves the stars alone until you have chosen a rating.
 4. On the next sync the extension finds the posted review, imports what you
    actually posted (title, text, rating) and ticks `- [x] Posted to Amazon?`.
-   Re-syncing never overwrites an existing review or a checked box.
+   Re-syncing never overwrites an existing review or a checked box. The rest
+   of the note is written anew, so keep other remarks in a note of their own.
 
 The app keeps a fingerprint of each draft it writes in
 `<notesPath>/.generated-drafts.json` and compares the letters and digits. The
