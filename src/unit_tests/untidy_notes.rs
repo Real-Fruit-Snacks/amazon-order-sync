@@ -392,6 +392,48 @@ fn a_review_posted_during_a_regenerate_stays() {
     assert!(text.contains("My own words.") && text.contains("- [x] Posted to Amazon?"), "{}", text);
 }
 
+#[test]
+fn a_note_moved_during_a_sync_is_not_written_twice() {
+    let t = TempDir::new("moved");
+    let store = store_with(t.path(), json!({}));
+    sync(&store, order("7-4", json!([widget(A)])));
+    let file = store.find_order_file("7-4").unwrap();
+    let own = notes::update_review_block(&store::read_text(&file).unwrap(), A, "Mine", "My own words.", None).unwrap();
+    store.write_markdown_atomic(&file, &own).unwrap();
+    // While the sync waits for a picture, the note goes to another folder and gets another word.
+    let archive = t.path().join("Orders/Archive/Order-7-4.md");
+    let (from, to) = (file.clone(), archive.clone());
+    let mock = Mock::new(move |n, _, _| {
+        if n == 0 {
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::rename(&from, &to).unwrap();
+            std::fs::write(&to, std::fs::read_to_string(&to).unwrap().replace("My own words.", "My own words, and more.")).unwrap();
+        }
+        json_reply(404, json!({}))
+    });
+    let mut item = widget(A);
+    item["image"] = json!(format!("{}/picture.jpg", mock.url));
+    sync(&store, order("7-4", json!([item])));
+    assert!(mock.count() > 0);
+    assert_eq!(store.walk_orders().len(), 1, "{:?}", store.walk_orders());
+    assert!(note_text(&store, "7-4").contains("My own words, and more."));
+}
+
+#[test]
+fn an_import_never_makes_a_second_note() {
+    let t = TempDir::new("restored");
+    let store = store_with(t.path(), json!({}));
+    sync(&store, order("7-5", json!([widget(A)])));
+    let restored = t.path().join("Orders/Restored/Order-7-5.md");
+    std::fs::create_dir_all(restored.parent().unwrap()).unwrap();
+    std::fs::rename(store.find_order_file("7-5").unwrap(), &restored).unwrap();
+    let before = std::fs::read_to_string(&restored).unwrap();
+    // The import looked before the note came back, and now gets to writing it.
+    let _ = store.create_order(&mut order("7-5", json!([widget(B)])));
+    assert_eq!(store.walk_orders(), std::slice::from_ref(&restored));
+    assert_eq!(std::fs::read_to_string(&restored).unwrap(), before);
+}
+
 /// A line of a note, and what it is.
 type Line = (String, String);
 

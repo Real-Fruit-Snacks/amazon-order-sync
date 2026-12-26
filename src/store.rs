@@ -657,15 +657,16 @@ impl Store {
     }
 
     pub fn create_or_update_order(&self, payload: &mut Value, generate_drafts: bool) -> Result<(), String> {
-        self.write_order(payload, generate_drafts, true)
+        self.write_order(payload, generate_drafts, false).map(|_| ())
     }
 
-    /// Write the note of an order that `find_order_file` has just not found.
-    pub fn create_order(&self, payload: &mut Value) -> Result<(), String> {
-        self.write_order(payload, false, false)
+    /// Write the note of an order that `find_order_file` has just not found. When it has turned
+    /// up since, it stays as it is, and this gives false.
+    pub fn create_order(&self, payload: &mut Value) -> Result<bool, String> {
+        self.write_order(payload, false, true)
     }
 
-    fn write_order(&self, payload: &mut Value, generate_drafts: bool, look_elsewhere: bool) -> Result<(), String> {
+    fn write_order(&self, payload: &mut Value, generate_drafts: bool, only_new: bool) -> Result<bool, String> {
         match payload {
             Value::Null => return Err("Cannot set properties of null (setting 'items')".into()),
             Value::Object(m) => {
@@ -705,13 +706,8 @@ impl Store {
 
         // A note already where this one belongs is the one to update, and is never replaced by
         // another copy.
-        let existing_file = if file_path.is_file() {
-            Some(file_path.clone())
-        } else if look_elsewhere {
-            self.find_order_file(&order_id)
-        } else {
-            None
-        };
+        let find = || if file_path.is_file() { Some(file_path.clone()) } else { self.find_order_file(&order_id) };
+        let existing_file = if only_new { None } else { find() };
         let existing = match &existing_file {
             Some(f) => read_text(f).map_err(|e| io_msg(&e))?,
             None => String::new(),
@@ -829,22 +825,26 @@ impl Store {
         }
 
         // Images and drafts take time. When the note was saved in the dashboard, in an editor or
-        // by another computer meanwhile, start again from what it says now.
+        // by another computer meanwhile, was moved or has only now arrived, start again from what
+        // it says now.
         let editing = self.edit();
-        let now = existing_file.as_ref().unwrap_or(&file_path);
-        let changed = match read_text(now) {
-            Ok(text) => existing_file.is_none() || text != existing,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            // Another program has it open, perhaps to change it. The next sync tries again.
-            Err(e) => return Err(io_msg(&e)),
+        let now = find();
+        if only_new && now.is_some() {
+            return Ok(false);
+        }
+        let changed = match &now {
+            // Another program may have it open, perhaps to change it. The next sync tries again.
+            Some(file) => now != existing_file || read_text(file).map_err(|e| io_msg(&e))? != existing,
+            // It is in no folder any more: what was read a moment ago is all there is of it.
+            None => false,
         };
-        if changed || (now != &file_path && file_path.is_file()) {
+        if changed {
             drop(editing);
-            return self.create_or_update_order(payload, false);
+            return self.write_order(payload, false, false);
         }
 
         let mut target = file_path.clone();
-        if let Some(existing_file) = existing_file {
+        if let Some(existing_file) = now {
             if existing_file != file_path {
                 if let Err(e) = std::fs::rename(&existing_file, &file_path) {
                     elog!("Failed to move file to new folder: {}", e);
@@ -857,7 +857,8 @@ impl Store {
         let depth =
             target.parent().and_then(|dir| dir.strip_prefix(self.vault_path("Orders")).ok()).map_or(0, |rel| rel.components().count());
         let content = notes::build_note(payload, &extras, depth, &self.marketplace);
-        self.write_markdown_atomic(&target, &content).map_err(|e| io_msg(&e))
+        self.write_markdown_atomic(&target, &content).map_err(|e| io_msg(&e))?;
+        Ok(true)
     }
 
     /// The section of each item in the note as it is. Fails when the new note would lose

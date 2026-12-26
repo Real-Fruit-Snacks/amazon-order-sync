@@ -208,10 +208,11 @@ pub fn import_files(store: &Store, files: &[CsvFile]) -> Value {
                 "items": items,
             });
             match store.create_order(&mut payload) {
-                Ok(()) => {
+                Ok(true) => {
                     imported_orders += 1;
                     imported_items += n;
                 }
+                Ok(false) => skipped_existing += 1,
                 Err(e) => errors.push(format!("{}: order {}: {}", file.name, raw_id, e)),
             }
         }
