@@ -2160,6 +2160,68 @@ fn t61_browser_cache_keys_and_enoent() {
     headless::reset_browser_cache_for_tests();
 }
 
+/// The stand-in browser is a console program here. In both ways to start it, it gets a console of
+/// its own that has no window. Without the flag it shares ours, or Windows opens a window.
+#[cfg(windows)]
+#[test]
+fn a_browser_is_started_without_a_console_window() {
+    use windows_sys::Win32::System::Console::{AttachConsole, FreeConsole, GetConsoleProcessList, GetConsoleWindow, ATTACH_PARENT_PROCESS};
+    // Like the app, the tests have no console of their own. Take that of the program that started
+    // them, if any.
+    // SAFETY: this takes no pointer.
+    let attached = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 };
+    // The script below starts this same test once more, to see what a program in it has.
+    if let Some(report) = std::env::var_os("AOS_CONSOLE_REPORT") {
+        let mut programs = [0u32; 64];
+        // SAFETY: the list is as long as the call is told. Neither call keeps a pointer.
+        let (count, window) = unsafe { (GetConsoleProcessList(programs.as_mut_ptr(), 64), !GetConsoleWindow().is_null()) };
+        let seen = json!({ "window": window, "programs": programs[..(count as usize).min(64)] });
+        std::fs::write(Path::new(&report).with_extension("part"), js::stringify(&seen)).unwrap();
+        std::fs::rename(Path::new(&report).with_extension("part"), &report).unwrap();
+        return;
+    }
+    let _g = global();
+    let t = TempDir::new("console");
+    let (script, report) = (t.path().join("browser.cmd"), t.path().join("report.json"));
+    let me = std::env::current_exe().unwrap();
+    let name = "unit_tests::a_browser_is_started_without_a_console_window";
+    let lines =
+        format!("@set AOS_CONSOLE_REPORT={}\r\n@\"{}\" --exact {}\r\n@ping -n 61 127.0.0.1 >nul\r\n", report.display(), me.display(), name);
+    std::fs::write(&script, lines).unwrap();
+    std::fs::create_dir_all(t.path().join("notes")).unwrap();
+    let browser =
+        |script: &Path| Headless::new_for_tests(t.path().join("notes"), true, &script.to_string_lossy(), false, t.path().join("profile"));
+    let check = |how: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !report.is_file() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let seen = js::json_parse(&std::fs::read_to_string(&report).unwrap()).unwrap();
+        std::fs::remove_file(&report).unwrap();
+        assert_eq!(seen["window"], false, "{}", how);
+        let programs = seen["programs"].as_array().unwrap();
+        assert!(!programs.is_empty() && !programs.contains(&json!(std::process::id())), "{} shares our console: {:?}", how, programs);
+    };
+
+    let h = browser(&script);
+    let run = start_run(&h);
+    check("a sync");
+    assert!(h.complete(&json!({ "ok": true, "processed": 0 })));
+    done(run.join().unwrap());
+
+    // The login window is never closed by the app: this one ends by itself.
+    let short = t.path().join("login.cmd");
+    std::fs::write(&short, std::fs::read_to_string(&script).unwrap().replace("@ping -n 61 127.0.0.1 >nul\r\n", "")).unwrap();
+    headless::reset_browser_cache_for_tests();
+    browser(&short).launch_setup_browser().unwrap();
+    check("the login window");
+    headless::reset_browser_cache_for_tests();
+    if attached {
+        // SAFETY: this takes no pointer.
+        unsafe { FreeConsole() };
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn t65_browser_cache_ttl_revalidates() {
