@@ -162,8 +162,6 @@ pub struct Store {
     pub gemini_endpoint: gemini::Endpoint,
     exemplar_cache: Mutex<Option<(i64, Vec<Exemplar>)>>,
     scan: Mutex<ScanCache>,
-    /// Note file name -> where the last walk found it.
-    order_files: Mutex<HashMap<String, PathBuf>>,
     listed_asins: Mutex<HashMap<PathBuf, ListedAsins>>,
     generated_drafts: Mutex<()>,
 }
@@ -199,7 +197,6 @@ impl Store {
             gemini_endpoint: gemini::Endpoint::from_env(),
             exemplar_cache: Mutex::new(None),
             scan: Mutex::new(ScanCache::default()),
-            order_files: Mutex::new(HashMap::new()),
             listed_asins: Mutex::new(HashMap::new()),
             generated_drafts: Mutex::new(()),
         }
@@ -246,24 +243,17 @@ impl Store {
         out
     }
 
+    /// Always from the folders as they are now, never from memory: the note is about to be
+    /// written, and another computer or a restored backup can add a second copy at any time.
     pub fn find_order_file(&self, order_id: &str) -> Option<PathBuf> {
-        // A note stays where it was unless someone moved it: look there before walking the archive.
-        // One walk finds the notes of all the other orders too.
         let target = format!("Order-{}.md", order_id);
-        let mut files = self.order_files.lock().unwrap();
-        if let Some(known) = files.get(&target).filter(|f| f.is_file()) {
-            return Some(known.clone());
-        }
-        files.clear();
-        for file in self.walk_orders() {
-            files.entry(file_name_str(&file)).or_insert(file);
-        }
-        files.get(&target).cloned()
+        self.walk_orders().into_iter().find(|f| file_name_str(f) == target)
     }
 
-    /// The notes that may hold `asin`, in walk order. Only notes that are new or changed
-    /// since the last lookup are read. One that cannot be read is included, so that the
-    /// caller meets the error.
+    /// The notes that may hold `asin`, in walk order. Only notes whose size or time is new are
+    /// read. One that cannot be read is included, so that the caller meets the error. For
+    /// showing a review only: a change that keeps both size and time goes unseen, so a caller
+    /// that writes must read the notes itself.
     pub fn notes_with_asin(&self, asin: &str) -> Vec<PathBuf> {
         let mut index = self.listed_asins.lock().unwrap();
         let mut current = HashMap::with_capacity(index.len());
@@ -650,7 +640,9 @@ impl Store {
         self.ensure_folder_exists(&folder);
         let file_path = self.vault_path(&folder).join(format!("Order-{}.md", order_id));
 
-        let existing_file = self.find_order_file(&order_id);
+        // A note already where this one belongs is the one to update, and is never replaced by
+        // another copy.
+        let existing_file = if file_path.is_file() { Some(file_path.clone()) } else { self.find_order_file(&order_id) };
         let existing = match &existing_file {
             Some(f) => read_text(f).map_err(|e| io_msg(&e))?,
             None => String::new(),
@@ -778,6 +770,14 @@ impl Store {
                 helpful_votes: final_votes,
                 tone: final_tone,
             });
+        }
+
+        // Images and drafts take time. When the note was saved in the dashboard, in an editor or
+        // by another computer meanwhile, start again from what it says now.
+        let now = existing_file.as_ref().unwrap_or(&file_path);
+        let changed = read_text(now).is_ok_and(|text| existing_file.is_none() || text != existing);
+        if changed || (now != &file_path && file_path.exists()) {
+            return self.create_or_update_order(payload, false);
         }
 
         let mut target = file_path.clone();
@@ -982,10 +982,14 @@ impl Store {
         Some((file, content))
     }
 
-    /// The most recently modified note whose frontmatter lists the ASIN.
+    /// The most recently modified note whose frontmatter lists the ASIN. Its callers write to
+    /// it, so this reads every note.
     pub fn find_latest_note_with_asin(&self, asin: &str) -> Option<(PathBuf, String)> {
         let mut best: Option<(PathBuf, String, f64)> = None;
-        for file in self.notes_with_asin(asin) {
+        for file in self.walk_orders() {
+            if !file.to_string_lossy().ends_with(".md") {
+                continue;
+            }
             let Ok(content) = read_text(&file) else { continue };
             let Ok(md) = std::fs::metadata(&file) else { continue };
             let Some(fm) = notes::frontmatter(&content) else { continue };

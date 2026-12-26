@@ -797,7 +797,7 @@ pub fn find_review(store: &Store, asin: &str) -> Resp {
     err(404, "Review not found or not generated yet")
 }
 
-fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
+pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     null_prop_err(payload, "asin")?;
     let safe = notes::sanitize_id(prop(payload, "asin"));
     if !notes::is_safe_id(&safe) {
@@ -814,7 +814,7 @@ fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     if !gemini::VALID_TONES.contains(&tone.as_str()) {
         return Ok(err(400, &format!("Invalid tone: must be one of {}", gemini::VALID_TONES.join(", "))));
     }
-    let Some((file, content)) = store.review_note(&safe, prop(payload, "orderId")) else {
+    let Some((_, content)) = store.review_note(&safe, prop(payload, "orderId")) else {
         return Ok(err(404, "ASIN not found in any order note"));
     };
     let Some(loc) = notes::find_item_block(&content, &safe) else {
@@ -886,6 +886,10 @@ fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
         title = json!(t);
         text = json!(x);
     }
+    // The draft took time: put it into the note as it is now, not as it was.
+    let Some((file, content)) = store.review_note(&safe, prop(payload, "orderId")) else {
+        return Ok(err(404, "ASIN not found in any order note"));
+    };
     let Some(updated) = notes::update_review_block(&content, &safe, &to_str_or_empty(Some(&title)), &to_str_or_empty(Some(&text)), rating)
     else {
         return Ok(err(500, "Failed to update review block"));

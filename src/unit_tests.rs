@@ -652,6 +652,105 @@ fn note_lookups_follow_edits_moves_and_deletions() {
     assert_eq!(names("B0LOOKUP03"), [""; 0]);
 }
 
+/// Write a note's copy at `path`, with a review in it.
+fn copy_with_review(store: &Store, from: &Path, path: &Path, asin: &str, review: &str) {
+    let note = notes::update_review_block(&std::fs::read_to_string(from).unwrap(), asin, "Mine", review, Some(2.0)).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, note).unwrap();
+    store.invalidate_scan_cache();
+}
+
+#[test]
+fn a_sync_never_replaces_another_copy_of_a_note() {
+    let t = TempDir::new("copies");
+    let store = store_with(t.path(), json!({}));
+    let asin = "B0COPIES01";
+    let undated = |id: &str| {
+        let mut o = order(id, json!([widget(asin)]));
+        o["date"] = json!("");
+        o
+    };
+    // Synced without a date, looked up, then another computer files its copy under the month.
+    sync(&store, undated("4-1"));
+    let old = t.path().join("Orders/Order-4-1.md");
+    assert_eq!(store.find_order_file("4-1").as_deref(), Some(old.as_path()));
+    let newer = t.path().join("Orders/2026/08-August/Order-4-1.md");
+    copy_with_review(&store, &old, &newer, asin, "Written on the other computer.");
+    let before = std::fs::read_to_string(&old).unwrap();
+    sync(&store, order("4-1", json!([widget(asin)])));
+    assert!(std::fs::read_to_string(&newer).unwrap().contains("Written on the other computer."));
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), before, "the other copy stays as it was");
+
+    // The same when the folder that comes first holds the old copy.
+    let first = t.path().join("Orders/2025/12-December/Order-4-2.md");
+    sync(&store, undated("4-2"));
+    std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+    std::fs::rename(t.path().join("Orders/Order-4-2.md"), &first).unwrap();
+    let newer = t.path().join("Orders/2026/08-August/Order-4-2.md");
+    copy_with_review(&store, &first, &newer, asin, "Written on the other computer.");
+    sync(&store, order("4-2", json!([widget(asin)])));
+    assert!(std::fs::read_to_string(&newer).unwrap().contains("Written on the other computer."));
+    assert!(first.is_file());
+}
+
+#[test]
+fn edits_go_to_the_notes_as_they_are_on_disk() {
+    let t = TempDir::new("ondisk");
+    let store = store_with(t.path(), json!({}));
+    let mut undated = order("3-1", json!([widget("B0ONDISK01")]));
+    undated["date"] = json!("");
+    sync(&store, undated);
+    let old = store.find_order_file("3-1").unwrap();
+    let newer = t.path().join("Orders/2026/08-August/Order-3-1.md");
+    copy_with_review(&store, &old, &newer, "B0ONDISK01", "Restored from a backup.");
+    let (file, content) = store.review_note("B0ONDISK01", Some(&json!("3-1"))).unwrap();
+    assert_eq!(file, newer, "an edit goes to the copy that the review form reads");
+    assert!(content.contains("Restored from a backup."));
+
+    // A note whose size and time stay the same while its words change.
+    sync(&store, order("3-2", json!([widget("B0ONDISK02")])));
+    sync(&store, order("3-3", json!([widget("B0ONDISK03")])));
+    let (second, third) = (store.find_order_file("3-2").unwrap(), store.find_order_file("3-3").unwrap());
+    let set_time = |f: &Path, secs: u64| {
+        let time = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+        std::fs::OpenOptions::new().write(true).open(f).unwrap().set_modified(time).unwrap();
+    };
+    set_time(&second, 1_700_000_000);
+    set_time(&third, 1_700_000_100);
+    assert_eq!(store.find_latest_note_with_asin("B0ONDISK02").unwrap().0, second);
+    std::fs::write(&third, std::fs::read_to_string(&third).unwrap().replace("B0ONDISK03", "B0ONDISK02")).unwrap();
+    set_time(&third, 1_700_000_100);
+    assert_eq!(store.find_latest_note_with_asin("B0ONDISK02").unwrap().0, third);
+}
+
+#[test]
+fn a_note_edited_while_a_draft_is_written_keeps_the_edit() {
+    let t = TempDir::new("meanwhile");
+    let bare = store_with(t.path(), json!({}));
+    let items = json!([widget("B0MEANWH01"), widget("B0MEANWH02")]);
+    sync(&bare, order("2-1", items.clone()));
+    let file = bare.find_order_file("2-1").unwrap();
+    // While Gemini answers, the owner saves a review of the second item.
+    let words = Arc::new(Mutex::new("Saved during the sync."));
+    let (note, own) = (file.clone(), Arc::clone(&words));
+    let mock = Mock::new(move |_, _, _| {
+        let text = std::fs::read_to_string(&note).unwrap();
+        let own = *own.lock().unwrap();
+        std::fs::write(&note, notes::update_review_block(&text, "B0MEANWH02", "Mine", own, Some(2.0)).unwrap()).unwrap();
+        draft_reply("T", "B")
+    });
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
+    store.gemini_endpoint = patient_endpoint(&mock.url);
+    sync(&store, order("2-1", items));
+    assert!(mock.count() > 0);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Saved during the sync."));
+
+    *words.lock().unwrap() = "Saved during a regenerate.";
+    http::regenerate(&store, &json!({ "asin": "B0MEANWH01", "orderId": "2-1", "rating": 1 })).unwrap();
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(after.contains("Saved during a regenerate.") && after.contains("**Rating:** 1\n**Title:** T\n**Review:** B"), "{}", after);
+}
+
 #[test]
 fn t50_prune_vote_timestamps() {
     let t = TempDir::new("prune");
