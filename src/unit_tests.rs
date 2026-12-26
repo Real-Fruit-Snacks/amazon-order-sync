@@ -14,6 +14,7 @@ use crate::logbuf;
 use crate::notes;
 use crate::sections::Layout;
 use crate::store::{self, Store};
+use crate::swap;
 use serde_json::{json, Value};
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 mod edited_notes;
+mod kept_words;
 mod untidy_notes;
 
 // ---------------------------------------------------------------------------

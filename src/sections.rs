@@ -44,8 +44,18 @@ const BARE_CHECKBOX: &str = r"^[ \t]*(?:[-*+][ \t]+)?(?=Posted to Amazon\?[ \t]*
 const LINK: &str = r"\[[^\]\n]*\]\([^)\n]*create-review[^)\n]*\)|\S*create-review\S*[?&]asin=\S*|\[[^\]\n]*Leave a Review on Amazon\]|^[^A-Za-z\n]*Leave a Review on Amazon[ \t]*$";
 /// A picture as the app writes it: its own copy, or the address it could not load.
 const PICTURE: &str = r"^!\[image\]\((?:null|undefined|data:[^)]*|(?:[a-z]+:)?//[^)]*|(?:\.\./)*assets/[^)]*)?\)[ \t]*$";
-/// The lines above the first product.
-const ORDER: [&str; 6] = ["# Order ", "**Order Date:**", "**Total:**", "**Status:**", "**Ship To:**", "## 📦 Items"];
+/// Where Amazon keeps its pictures.
+const AMAZON: &str = r"^(?:https?:)?//(?:[a-z0-9-]+\.)+(?:(?:media-amazon|ssl-images-amazon|images-amazon)\.com|amazon\.[a-z.]{2,6})/";
+/// The app's link, for any store.
+const OWN_LINK: &str = r"^\[✍️ Leave a Review on Amazon\]\(https://www\.[a-z.]+/review/create-review\?asin=[^)]*\)$";
+/// The lines above the first product, and the properties with the same value.
+const ORDER: [(&str, &str); 5] = [
+    ("# Order ", "order_id"),
+    ("**Order Date:**", "date"),
+    ("**Total:**", "total"),
+    ("**Status:**", "status"),
+    ("**Ship To:**", "ship_to"),
+];
 /// What the app writes above the review of a product.
 const TOP: [Kind; 3] = [Kind::Name, Kind::Picture, Kind::Features];
 const LABELS: [&str; 3] = ["**Rating:**", "**Title:**", "**Review:**"];
@@ -84,9 +94,28 @@ fn rows(note: &str, from: usize) -> Vec<Row> {
     rows
 }
 
-/// Whether this line is a picture as the app writes it: of one of the products, or of none.
-pub fn is_picture(line: &str, products: &[String]) -> bool {
-    line == "![image]()" || kind_of(line) == Kind::Picture && products.iter().any(|asin| is(asin, number_in_picture(line)))
+/// Whether the app wrote this picture: its own copy for one of the products, or when it could not
+/// load that, Amazon's or the few signs that a page has there until its picture has come.
+fn is_picture(line: &str, products: &[String]) -> bool {
+    let Some(at) = line.trim_end().strip_prefix("![image](").and_then(|rest| rest.strip_suffix(')')) else { return false };
+    let copy = number_in_picture(line).is_some_and(|number| products.iter().any(|asin| is(asin, number)));
+    copy || matches!(at, "" | "null" | "undefined") || js::test(re(AMAZON, "i"), at) || at.starts_with("data:") && at.len() < 500
+}
+
+/// Whether the app writes this line the same way into every note with these products. Nobody
+/// loses anything when one of several is gone.
+pub fn is_form(line: &str, products: &[String]) -> bool {
+    matches!(line, "" | "---" | "#### Features" | REVIEW_HEADER | "## 📦 Items" | "**Title:**")
+        || notes::PLACEHOLDER.lines().any(|own| own.trim() == line)
+        || is_picture(line, products)
+        || checkbox(line) == Some(("", ""))
+        || js::test(re(OWN_LINK, ""), line) && products.iter().any(|asin| is(asin, number_in_link(line)))
+}
+
+/// The line in these words that the app would take for a part of the note itself.
+pub fn part_in(words: &str) -> Option<&str> {
+    let part = |line: &&str| !matches!(kind_of(line), Kind::Text | Kind::Rule | Kind::BareCheckbox);
+    words.lines().find(|line| line.starts_with(notes::REVIEW_LINK)).or_else(|| words.lines().find(part))
 }
 
 /// Features without lines that the app would take for a part of the note itself. A `---` does no
@@ -96,11 +125,11 @@ pub fn safe_features(features: &str) -> String {
     features.split('\n').map(safe).collect::<Vec<_>>().join("\n")
 }
 
-/// Whether this is the line of a checkbox and it is ticked, and what stands behind it.
-pub fn checkbox(line: &str) -> Option<(bool, &str)> {
+/// The sign in a checkbox, and what stands behind its line.
+pub fn checkbox(line: &str) -> Option<(&str, &str)> {
     let found = find(re(CHECKBOX, ""), line)?;
-    let ticked = js::test(re(r"^\s*[xX]\s*$", ""), found.group(line, 1).unwrap_or(""));
-    Some((ticked, line[found.end + "Posted to Amazon?".len()..].trim()))
+    let (start, end) = found.groups.get(1).copied().flatten()?;
+    Some((line[start..end].trim(), line[found.end + "Posted to Amazon?".len()..].trim()))
 }
 
 /// The number that `text` starts with. An item that came without one has `null` or `undefined`.
@@ -112,9 +141,11 @@ fn number_in_link(link: &str) -> &str {
     link.split_once("asin=").map_or("", |(_, rest)| number(rest, &[')', '&', ' ', '"', '>']))
 }
 
-fn number_in_picture(line: &str) -> &str {
-    let path = line.trim_start_matches("![image](").trim_start_matches("../");
-    path.strip_prefix("assets/").map_or("", |file| number(file, &['.', ')']))
+/// The number that the app's own copy of a picture is named after.
+fn number_in_picture(line: &str) -> Option<&str> {
+    let found = find(re(r"^!\[image\]\((?:\.\./)*assets/([^/.)]*)\.[A-Za-z0-9]+\)", ""), line)?;
+    let (start, end) = found.groups.get(1).copied().flatten()?;
+    Some(number(&line[start..end], &[]))
 }
 
 fn is(asin: &str, number: &str) -> bool {
@@ -136,6 +167,10 @@ pub struct Section<'a> {
     swallowed: [bool; 3],
     named: bool,
     pub name: &'a str,
+    /// The lines below the name. Up to 3.2.0 the app wrote a name with line breaks as it was.
+    pub below_name: Vec<&'a str>,
+    /// Where its picture is, as from the folder "Orders".
+    pub image: &'a str,
     pub features: &'a str,
     review: Range<usize>,
     /// What somebody typed between the heading of the review and the link.
@@ -145,9 +180,12 @@ pub struct Section<'a> {
     pub below: &'a str,
     checkbox: Option<Range<usize>>,
     pub posted: bool,
+    /// The sign in the checkbox.
+    pub mark: &'a str,
     /// All of it, and the part that the app writes: down to the link.
     pub text: &'a str,
-    pub head: &'a str,
+    /// The lines that the app writes above the review.
+    pub own: Vec<&'a str>,
     /// Lines in it that belong to nothing.
     pub loose: Vec<&'a str>,
 }
@@ -157,31 +195,22 @@ pub struct Layout<'a> {
     /// The product numbers in the note's properties. One can be empty.
     pub products: Vec<String>,
     pub sections: Vec<Section<'a>>,
-    /// What stands above the first product, and the lines there that the app did not write.
-    pub head: &'a str,
+    /// The lines above the first product: what the app says about the order, and the others.
+    pub own: Vec<&'a str>,
     pub loose: Vec<&'a str>,
 }
 
 impl<'a> Layout<'a> {
     pub fn read(note: &'a str) -> Layout<'a> {
         let (properties, from) = lists::split(note).unwrap_or_default();
-        let products = notes::products(&note[properties]);
+        let properties = &note[properties];
+        let products = notes::products(properties);
         let rows = rows(note, from);
         let starts = starts(note, &rows);
         let missing = starts.len() < products.len();
         let first = starts.first().copied().unwrap_or(rows.len());
-        let mut layout = Layout {
-            head: rows.get(first).map_or(&note[from..], |row| &note[from..row.start]),
-            loose: loose(note, &rows[..first]),
-            sections: Vec::new(),
-            products,
-        };
-        // The app writes each of these once.
-        for own in ORDER {
-            if let Some(n) = layout.loose.iter().position(|line| line.starts_with(own)) {
-                layout.loose.remove(n);
-            }
-        }
+        let mut layout = Layout { own: Vec::new(), loose: loose(note, &rows[..first]), sections: Vec::new(), products };
+        layout.take_order(properties);
         for (n, start) in starts.iter().enumerate() {
             let end = starts.get(n + 1).copied().unwrap_or(rows.len());
             let mut section = Section::read(note, &rows[*start..end], &layout.products, missing);
@@ -199,6 +228,18 @@ impl<'a> Layout<'a> {
         }
         layout.assign();
         layout
+    }
+
+    /// Take what the app wrote about the order out of the loose lines. Up to 3.2.0 a value could
+    /// go on in the lines below. The property has all of it.
+    fn take_order(&mut self, properties: &str) {
+        for (label, name) in ORDER {
+            let Some(at) = self.loose.iter().position(|line| line.starts_with(label.trim_end())) else { continue };
+            let whole = lists::text(properties, name).unwrap_or_default();
+            let is_all = |end: &usize| lists::flat(&self.loose[at..*end].join(" ")[label.trim_end().len()..]) == whole;
+            let end = (at + 1..=self.loose.len()).take(20).find(is_all).unwrap_or(at + 1);
+            self.own.extend(self.loose.drain(at..end));
+        }
     }
 
     /// Say which product each section is.
@@ -237,29 +278,38 @@ impl<'a> Layout<'a> {
         section.product.map_or(section.number, |n| self.products[n].as_str())
     }
 
-    /// The section of a product, when there is no doubt about it.
+    /// The place of the section of a product, when there is no doubt about it.
+    pub fn find(&self, asin: &str) -> Option<usize> {
+        self.sections.iter().position(|s| s.clear && !asin.is_empty() && self.asin(s) == asin)
+    }
     pub fn of(&self, asin: &str) -> Option<&Section<'a>> {
-        self.sections.iter().find(|s| s.clear && !asin.is_empty() && self.asin(s) == asin)
+        self.find(asin).map(|n| &self.sections[n])
     }
 
-    /// The section of each item of an order, given its number and its name.
-    pub fn place(&self, items: &[(String, String)]) -> Vec<Option<&Section<'a>>> {
+    /// The place of the section of each item of an order, given its number and its name on one line.
+    pub fn place(&self, items: &[(String, String)]) -> Vec<Option<usize>> {
         let of = |(asin, name): &(String, String)| {
             // Without a number in it, a section of another name may be of the other product.
-            let other = |s: &Section| s.name != name && items.iter().any(|(_, other)| s.name == other);
-            self.of(asin).filter(|s| !s.number.is_empty() || !other(s))
+            let is = |s: &Section, name: &str| lists::flat(s.name) == name || s.whole_name() == name;
+            let other = |s: &Section| !is(s, name) && items.iter().any(|(_, other)| is(s, other));
+            self.find(asin).filter(|n| !self.sections[*n].number.is_empty() || !other(&self.sections[*n]))
         };
-        let mut placed: Vec<Option<&Section>> = items.iter().map(of).collect();
+        let mut placed: Vec<Option<usize>> = items.iter().map(of).collect();
         // Items without a number, such as gift cards, have only their names, in the same order.
-        let mut cards: Vec<&Section> = self.sections.iter().filter(|s| s.clear && self.asin(s).is_empty()).collect();
+        let is_card = |n: &usize| self.sections[*n].clear && self.asin(&self.sections[*n]).is_empty();
+        let mut cards: Vec<usize> = (0..self.sections.len()).filter(is_card).collect();
         let mut left: Vec<usize> = (0..items.len()).filter(|n| items[*n].0.is_empty()).collect();
         left.retain(|n| {
-            let same = cards.iter().position(|card| card.name == items[*n].1);
+            let same = cards.iter().position(|card| {
+                let (name, whole) = (lists::flat(self.sections[*card].name), self.sections[*card].whole_name());
+                // The first line can be the whole name of another one.
+                whole == items[*n].1 || name == items[*n].1 && !items.iter().any(|(_, other)| *other == whole)
+            });
             placed[*n] = same.map(|card| cards.remove(card));
             same.is_none()
         });
         if let ([n], [card]) = (&left[..], &cards[..]) {
-            placed[*n] = Some(card);
+            placed[*n] = Some(*card);
         }
         placed
     }
@@ -322,10 +372,17 @@ impl<'a> Section<'a> {
         let features = below_picture.filter(|n| rows[*n].kind == Kind::Features).or(last);
         let picture = only(Kind::Picture, features.unwrap_or(top));
         let name = only(Kind::Name, picture.or(features).unwrap_or(top));
-        let own = [name, picture, features];
+        // Somebody can have put another picture there.
+        let own_picture = picture.filter(|n| is_picture(line(*n), products));
+        let own = [name, own_picture, features];
         let above_features = features.filter(|_| header.is_some()).unwrap_or(top);
-        let mut left: Vec<&str> =
-            (0..above_features).filter(|n| !own.contains(&Some(*n))).flat_map(|n| loose(note, &rows[n..=n])).collect();
+        let is_own = |n: &usize| *n >= above_features || own.contains(&Some(*n));
+        let (written, others): (Vec<usize>, Vec<usize>) = (0..=top).chain(link.filter(|n| *n > top)).partition(is_own);
+        // With the picture below them, these can be a part of the name.
+        let is_name = |n: &usize| name.is_some_and(|name| name < *n) && picture.is_some_and(|picture| *n < picture);
+        let (below_name, others): (Vec<usize>, Vec<usize>) = others.into_iter().partition(is_name);
+        let lines = |all: Vec<usize>| all.into_iter().flat_map(|n| loose(note, &rows[n..=n])).collect::<Vec<&str>>();
+        let mut left = lines(others);
 
         // Words can stand on the line of the heading or of the link.
         let next_text = |at: usize, row: usize| if text(at..rows[row].end).is_empty() { rows[row].next } else { at };
@@ -350,13 +407,13 @@ impl<'a> Section<'a> {
             let pattern = if rows[n].kind == Kind::Checkbox { CHECKBOX } else { BARE_CHECKBOX };
             rows[n].start..rows[n].start + find(re(pattern, ""), line(n)).map_or(0, |m| m.end)
         });
-        let linked = token.as_ref().map_or("", |t| number_in_link(&note[t.clone()]));
-        let mut pictured = picture.map_or("", |n| number_in_picture(line(n)));
-        if !pictured.is_empty() && !products.iter().any(|asin| is(asin, pictured)) {
-            // Somebody put another picture there.
-            left.extend(picture.map(line));
-            pictured = "";
+        if let Some(token) = token.as_ref().filter(|_| header.is_none()) {
+            // Typed in front of a link that has no heading above it.
+            left.extend(Some(text(rows[top].start..token.start)).filter(|typed| !typed.is_empty()));
         }
+        let linked = token.as_ref().map_or("", |t| number_in_link(&note[t.clone()]));
+        let pictured = own_picture.and_then(|n| number_in_picture(line(n))).unwrap_or("");
+        let mark = boxed.and_then(|n| checkbox(line(n))).map_or("", |(mark, _)| mark);
         // The rest of a product that has lost its top looks like a part of this one.
         let below = || rows[from + 1..].iter();
         let linked_again = below().any(|r| note[r.start..r.end].starts_with(notes::REVIEW_LINK));
@@ -376,21 +433,29 @@ impl<'a> Section<'a> {
             number: if linked.is_empty() { pictured } else { linked },
             pictured: !pictured.is_empty(),
             boxed: !boxes.is_empty(),
-            top: own.map(|n| n.is_some()),
+            top: [name, picture, features].map(|n| n.is_some()),
             swallowed: TOP.map(|kind| below().any(|r| r.kind == kind)),
             named: name.is_some(),
             name: name.map_or("", |n| line(n)[3..].trim()),
+            below_name: lines(below_name),
+            image: own_picture.map_or("", |n| line(n).trim_end()["![image](".len()..].trim_end_matches(')').trim_start_matches("../")),
             features: features.filter(|_| header.is_some()).map_or("", |n| text(rows[n].end..rows[top].start)),
             review: start..stop.max(start),
             above: header.and(token.as_ref()).map_or("", |t| text(after_header..t.start)),
             remark: boxed.map_or("", |n| line(n).split_once("Posted to Amazon?").map_or("", |(_, remark)| remark.trim_end())),
             below: boxed.map_or("", |n| text(rows[n].next..end)),
-            posted: boxed.and_then(|n| checkbox(line(n))).is_some_and(|(ticked, _)| ticked),
+            posted: matches!(mark, "x" | "X"),
+            mark,
             checkbox: marker,
             text: &note[rows[0].start..rows[rows.len() - 1].next],
-            head: &note[rows[0].start..rows[from].end],
+            own: lines(written),
             loose: left,
         }
+    }
+
+    /// Its name with the lines below it.
+    pub fn whole_name(&self) -> String {
+        lists::flat(&format!("{} {}", self.name, self.below_name.join(" ")))
     }
 
     /// The words of the review with its rating and title, as they stand in the note.
@@ -398,10 +463,11 @@ impl<'a> Section<'a> {
         self.note[self.review.clone()].trim()
     }
 
-    /// The note with another review here.
-    pub fn with_review(&self, review: &str) -> String {
+    /// The note with these lines as the review here.
+    pub fn with_text(&self, review: &str) -> String {
         let checkbox = if self.checkbox.is_none() { format!("- [ ] Posted to Amazon?{}", self.gap()) } else { String::new() };
-        format!("{}\n{}\n{}{}", &self.note[..self.review.start], review, checkbox, &self.note[self.review.end..])
+        let new = self.with_its_line_ends(&format!("\n{}\n{}", review, checkbox));
+        format!("{}{}{}", &self.note[..self.review.start], new, &self.note[self.review.end..])
     }
 
     /// The end of a line that is put behind the review.
@@ -414,13 +480,23 @@ impl<'a> Section<'a> {
         }
     }
 
+    /// `text` with the line ends that the note has.
+    fn with_its_line_ends(&self, text: &str) -> String {
+        let text = text.replace("\r\n", "\n");
+        if self.note.contains("\r\n") {
+            text.replace('\n', "\r\n")
+        } else {
+            text
+        }
+    }
+
     /// The note with this product marked as posted or not.
     pub fn with_checkbox(&self, posted: bool) -> String {
         let mut note = self.note.to_string();
         match &self.checkbox {
             _ if self.posted == posted => {}
             Some(at) => note.replace_range(at.clone(), if posted { "- [x] " } else { "- [ ] " }),
-            None => note.insert_str(self.review.end, &format!("\n- [x] Posted to Amazon?{}", self.gap())),
+            None => note.insert_str(self.review.end, &self.with_its_line_ends(&format!("\n- [x] Posted to Amazon?{}", self.gap()))),
         }
         note
     }

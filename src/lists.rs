@@ -50,8 +50,10 @@ pub fn split(note: &str) -> Option<(Range<usize>, usize)> {
     let mut at = start;
     for line in note[start..].split_inclusive('\n') {
         let closed = line.trim_end() == "---";
-        // When the line below them is gone, they end where the app's text begins.
-        if closed || line.starts_with("# Order ") {
+        // When the line below them is gone, they end where the app's text begins. Any other line
+        // with a # is a comment.
+        let order = |id: &str| text(&note[start..at], "order_id").is_some_and(|own| !own.is_empty() && own == flat(id));
+        if closed || line.strip_prefix("# Order ").is_some_and(order) {
             let end = start + note[start..at].strip_suffix('\n').map_or(0, |fm| fm.strip_suffix('\r').unwrap_or(fm).len());
             return Some((start..end, if closed { at + line.len() } else { at }));
         }
@@ -115,10 +117,32 @@ pub fn added(fm: &str) -> Vec<(&str, String)> {
     added
 }
 
-/// Lines below one of the app's properties that are no part of its value.
-pub fn strange(fm: &str) -> Vec<&str> {
+/// The app's properties that cannot be read, with their names. Nobody can say what in them is the app's.
+pub fn strange(fm: &str) -> Vec<(&str, &str)> {
     let unread = each(fm).into_iter().filter(|(name, _)| KNOWN.contains(name) && matches!(field(fm, name), Field::Unreadable));
-    unread.flat_map(|(_, lines)| fm[lines].lines().skip(1)).map(str::trim).filter(|line| !line.is_empty()).collect()
+    unread.map(|(name, lines)| (name, fm[lines].trim())).collect()
+}
+
+/// On one line, with one space between the words.
+pub fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A value of an order as it goes into a note. Amazon breaks some of them into lines.
+pub fn one_line(text: String) -> String {
+    if text.contains(['\r', '\n']) {
+        flat(&text)
+    } else {
+        text
+    }
+}
+
+/// The value of a property that is no list. None when there is no such property, or it cannot be read.
+pub fn text(fm: &str, name: &str) -> Option<String> {
+    match field(fm, name) {
+        Field::List(list) => Some(flat(&list.entries.join(", "))),
+        _ => None,
+    }
 }
 
 /// The list called `wanted` in the properties `fm`. One value without brackets is a list of one.
@@ -477,7 +501,9 @@ mod tests {
             ("a\n---\nb: 1\n---\n", None),
             ("--- \na: 1\n---\t\r\nb", Some("a: 1")),
             ("---\na: 1\n---b: 2\n---\n", Some("a: 1\n---b: 2")),
-            ("---\na: 1\n# Order 1\n\n---\n", Some("a: 1")),
+            ("---\norder_id: \"1\"\n# Order 1\n\n---\n", Some("order_id: \"1\"")),
+            ("---\norder_id: 1\n# Order a spare\n---\n# Order 1\n", Some("order_id: 1\n# Order a spare")),
+            ("---\n# Order \n---\n# Order 1\n", Some("# Order ")),
             ("---\n---\n", Some("")),
             ("--- \na: 1", None),
             ("", None),

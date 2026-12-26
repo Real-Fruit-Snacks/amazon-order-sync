@@ -70,8 +70,11 @@ const HOOKS = [
 // stars, so the app does not take those from a template either. The app also keeps the parts of
 // a note apart by their links: v2.3.0 dropped an item without a number from the list of numbers,
 // so that its neighbour took its place, gave it the review of any item with the word "undefined"
-// in it, and lost features that hold a `---` line.
+// in it, and lost features that hold a `---` line. A status or a name with line breaks goes on one
+// line.
 const DIFFERENCES = [
+    ["**Status:** ${payload.status}", "**Status:** ${String(payload.status).replace(/\\s+/g, ' ')}"],
+    ["### ${item.name}", "### ${/\\n/.test(item.name) ? item.name.replace(/\\s+/g, ' ') : item.name}"],
     [
         "            .map(unescapeInlineValue)\n            .filter(Boolean);",
         "            .map(unescapeInlineValue);"

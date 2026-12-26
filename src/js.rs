@@ -626,6 +626,7 @@ impl Match {
     pub fn group<'a>(&self, s: &'a str, i: usize) -> Option<&'a str> {
         self.groups.get(i).copied().flatten().map(|(a, b)| &s[a..b])
     }
+    #[cfg(test)]
     pub fn text<'a>(&self, s: &'a str) -> &'a str {
         &s[self.start..self.end]
     }

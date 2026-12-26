@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+pub use system::keeps_change_times as is_local_ntfs;
+
 /// How long a folder must have been left alone before its time is remembered: 2 seconds, in the
 /// 100 ns steps of Windows. The clock moves in ticks, so a change right after the listing could
 /// get the same time as one right before it.

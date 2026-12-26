@@ -8,7 +8,7 @@ use crate::js::{self, to_str, to_str_or_empty};
 use crate::jsdate::{self, now_ms};
 use crate::logbuf;
 use crate::notes::{self, guidance_for, prop};
-use crate::owned::{Meant, What};
+use crate::owned::{Change, Place, What};
 use crate::sections::{Layout, Section};
 use crate::store::{self, asset_type, js_truthy, Store};
 use crate::{elog, log};
@@ -416,10 +416,12 @@ fn route(app: &App, req: &mut Req) -> Resp {
                     let Some((file, content)) = store.review_note(&safe, prop(&payload, "orderId")) else {
                         return Ok(err(404, "ASIN not found in any order note"));
                     };
-                    let Some(updated) = Layout::read(&content).of(&safe).map(|section| section.with_checkbox(posted)) else {
+                    let layout = Layout::read(&content);
+                    let Some(place) = layout.find(&safe) else {
                         return Ok(err(404, NOT_IN_NOTE));
                     };
-                    store.change_note(&file, &content, &updated, Meant::new(&safe, &[What::Posted]))?;
+                    let updated = layout.sections[place].with_checkbox(posted);
+                    store.change_note(&file, &content, &updated, Change::of(Place::Section(place), &[What::Posted]))?;
                     Ok(Resp::json(200, &json!({ "success": true, "posted": posted })))
                 })();
                 r.unwrap_or_else(|e| {
@@ -448,10 +450,12 @@ fn route(app: &App, req: &mut Req) -> Resp {
             let Some((file, content)) = store.review_note(&safe, prop(&payload, "orderId")) else {
                 return Ok(err(404, "ASIN not found in any order note"));
             };
-            let Some(updated) = notes::update_review_block(&content, &safe, title, text, rating) else {
+            let layout = Layout::read(&content);
+            let Some(place) = layout.find(&safe) else {
                 return Ok(err(404, NOT_IN_NOTE));
             };
-            store.change_note(&file, &content, &updated, Meant::review(&safe, title, text, rating))?;
+            let updated = notes::with_review(&layout.sections[place], title, text, rating);
+            store.change_note(&file, &content, &updated, Change::review(place, title, text, rating))?;
             drop(editing);
             let layout = Layout::read(&updated);
             let mut saved = json!({ "ok": true, "item_name": layout.of(&safe).map_or("", |section| section.name) });
@@ -800,9 +804,6 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
     let Some(section) = layout.of(&safe) else {
         return Ok(err(404, NOT_IN_NOTE));
     };
-    // Not after a request was spent on a draft.
-    notes::set_frontmatter_array_value(&content, "tone", &safe, &tone)
-        .map_err(|why| format!("The tone cannot be saved, because {}. Correct that in the note, then try again.", why))?;
     let state = |section: &Section| (section.review().to_string(), section.posted);
     let replaced = state(section);
     let name = if section.name.is_empty() { &safe } else { section.name };
@@ -819,6 +820,19 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
             r
         }
     };
+    // The note with these words, and what that changes in it.
+    let with_draft = |content: &str, title: &str, text: &str| -> Result<Option<(String, Change)>, String> {
+        let layout = Layout::read(content);
+        let Some(place) = layout.find(&safe) else { return Ok(None) };
+        let mut change = Change::review(place, title, text, rating);
+        change.also(What::Tone);
+        let updated = notes::with_review(&layout.sections[place], title, text, rating);
+        let updated = notes::set_frontmatter_array_value(&updated, "tone", &safe, &tone)
+            .map_err(|why| format!("The tone cannot be saved, because {}. Correct that in the note, then try again.", why))?;
+        Ok(Some((updated, change)))
+    };
+    // Not after a request was spent on a draft.
+    with_draft(&content, "", "")?;
     let context = store.load_review_context();
     let top: Vec<String> = context
         .get(&safe)
@@ -880,13 +894,10 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
         return Ok(err(409, "This review changed while the draft was being written, so it was kept. Regenerate it again to replace it."));
     }
     let (new_title, new_text) = (to_str_or_empty(Some(&title)), to_str_or_empty(Some(&text)));
-    let Some(updated) = notes::update_review_block(&content, &safe, &new_title, &new_text, rating) else {
+    let Some((updated, change)) = with_draft(&content, &new_title, &new_text)? else {
         return Ok(err(500, "Failed to update review block"));
     };
-    let updated = notes::set_frontmatter_array_value(&updated, "tone", &safe, &tone)?;
-    let mut meant = Meant::review(&safe, &new_title, &new_text, rating);
-    meant.what.push(What::Tone);
-    store.change_note(&file, &content, &updated, meant)?;
+    store.change_note(&file, &content, &updated, change)?;
     let model = match prop(payload, "model") {
         Some(Value::String(m)) if !js::trim(m).is_empty() => js::trim(m).to_string(),
         _ => store.gemini_model.clone(),
@@ -944,26 +955,62 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
     let Some((file, _)) = store.find_latest_note_with_asin(&safe) else {
         return Ok(err(404, "ASIN not found in any order note"));
     };
+    // Also when the note cannot take the result: the ones that were checked longest ago come first,
+    // and a few such notes would keep all others from being checked.
+    headless.bump_vote_timestamps(std::slice::from_ref(&safe));
     // The search reads every note, and nobody's save should wait for that.
     let editing = store.edit();
     let original = store::read_text(&file).map_err(|e| e.to_string())?;
     let mut content = original.clone();
-    let mut meant = Meant::new(&safe, &[]);
+    let layout = Layout::read(&original);
+    let place = layout.find(&safe);
+    let mut change = Change::default();
+    let mut imported = None;
     if reviewed {
-        let (title, text) = (title.unwrap_or(""), text.unwrap_or(""));
-        let Some(updated) = notes::update_review_block(&original, &safe, title, text, rating) else {
+        let Some(place) = place else {
             return Ok(err(404, NOT_IN_NOTE));
         };
-        content = notes::set_checkbox(&updated, &safe, true).0;
-        meant = Meant::review(&safe, title, text, rating);
-        meant.what.push(What::Posted);
+        let section = &layout.sections[place];
+        let (title, text) = (title.unwrap_or(""), text.unwrap_or(""));
+        // The owner's words stay, and so do stars that neither the app nor Amazon gave.
+        let written = section.review();
+        let own_stars = notes::rating_line(written).is_some() && !notes::made_up_stars(written) && !store.draft_record().wrote(written);
+        let stars = rating.filter(|_| !own_stars).map(|stars| format!("**Rating:** {}\n", notes::normalize_rating(stars)));
+        if notes::own_review(written).is_none_or(|own| store.wrote(&own)) {
+            let rating = rating.filter(|_| !own_stars);
+            content = notes::with_review(section, title, text, rating);
+            change = Change::review(place, title, text, rating);
+            imported = Some(stars.unwrap_or_default() + &notes::review_lines(title, text));
+        } else {
+            change = Change::of(Place::Section(place), &[]);
+            if let Some(stars) = stars {
+                content = section.with_text(&(stars + &notes::without_rating(written)));
+                change.also(What::Stars);
+            }
+        }
+        if !section.posted {
+            content = notes::set_checkbox(&content, &safe, true).0;
+            change.also(What::Posted);
+        }
     }
+    // Votes that have no place in the note do not keep the review out of it.
+    let mut problem = None;
     if let Some(v) = votes {
-        content = notes::set_frontmatter_array_value(&content, "helpful_votes", &safe, &js::num_to_string(v))
-            .map_err(|why| format!("{} was not changed, because {}.", store::file_name_str(&file), why))?;
-        meant.what.push(What::Votes);
+        match notes::set_frontmatter_array_value(&content, "helpful_votes", &safe, &js::num_to_string(v)) {
+            Ok(updated) => {
+                content = updated;
+                let listed = || layout.products.iter().position(|asin| *asin == safe).unwrap_or_default();
+                change.to = place.map_or_else(|| Place::Listed(listed()), Place::Section);
+                change.from = Some(change.to);
+                change.also(What::Votes);
+            }
+            Err(why) => problem = Some(format!("The votes were not saved in {}, because {}.", store::file_name_str(&file), why)),
+        }
     }
-    store.change_note(&file, &original, &content, meant)?;
+    store.change_note(&file, &original, &content, change)?;
+    if let Some(review) = imported {
+        store.remember_posted(&[review]);
+    }
     drop(editing);
     if reviewed {
         headless.clear_missing_review(&safe);
@@ -975,8 +1022,7 @@ fn review_check_result(app: &App, payload: &Value) -> Result<Resp, String> {
             }
         }
     }
-    headless.bump_vote_timestamps(std::slice::from_ref(&safe));
-    Ok(Resp::json(200, &json!({ "ok": true })))
+    problem.map_or_else(|| Ok(Resp::json(200, &json!({ "ok": true }))), Err)
 }
 
 // ---------------------------------------------------------------------------

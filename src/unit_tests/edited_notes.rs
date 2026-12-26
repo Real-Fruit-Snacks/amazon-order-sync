@@ -224,27 +224,39 @@ fn edits(note: &[Line], share: usize, windows: bool) -> Vec<Edit> {
         let letter = LETTERS[of.first().copied().unwrap_or(4)];
         let line = |text: &str| Line { text: text.replace('@', letter), what: "typed", of: of.clone() };
         let lines: Vec<_> = typed[n % typed.len()].split('\n').map(line).collect();
-        // An order with one product twice becomes one with it once, when both say the same.
-        let once = ids.iter().filter(|id| note[n].of.contains(id)).count() == 1;
-        let ordinary = once && note[n - 1].of == note[n].of && ["words", "box"].contains(&note[n].what);
+        let ordinary = note[n - 1].of == note[n].of && ["words", "box"].contains(&note[n].what);
         let what = format!("\"{}\" typed above {}", lines[0].text, shown(n));
         all.push(Edit { what, lines: [&note[..n], &lines, &note[n..]].concat(), ordinary, windows });
     }
     all
 }
 
-/// The parts of a note that the app has just written, by the names and in the order it wrote
-/// them. This does not ask the app how it reads them.
-fn parts<'a>(note: &'a str, items: &[Item]) -> Vec<&'a str> {
+const LINK: &str = "\n[✍️ Leave a Review on Amazon](https://www.amazon.com/review/create-review?asin=";
+
+/// The parts of a note that the app has just written for the `listed` items, by the names and in the
+/// order it wrote them, and for those of `items` that the order no longer has: they stay below the
+/// others. This does not ask the app how it reads them.
+fn parts<'a>(note: &'a str, items: &[Item], listed: &[Item]) -> (Vec<Item>, Vec<&'a str>) {
+    let (mut all, mut gone) = (listed.to_vec(), items.to_vec());
     let mut starts = Vec::new();
     let mut from = 0;
-    for item in items {
+    for item in listed {
         let head = format!("\n### {}\n\n![image](", item.name);
         from += note[from..].find(&head).unwrap_or_else(|| panic!("no {:?} in\n{}", item.name, note)) + 1;
         starts.push(from);
+        if let Some(n) = gone.iter().position(|i| i.id == item.id) {
+            gone.remove(n);
+        }
+    }
+    from += note[from..].find(LINK).map_or(0, |link| link + 1);
+    while let Some(link) = note[from..].find(LINK).map(|link| from + link) {
+        let Some(n) = gone.iter().position(|i| note[link + LINK.len()..].starts_with(&format!("{})", i.asin))) else { break };
+        all.push(gone.remove(n));
+        starts.push(from + note[from..link].rfind("\n---\n\n### ").unwrap() + 6);
+        from = link + 1;
     }
     starts.push(note.len());
-    starts.windows(2).map(|w| &note[w[0]..w[1]]).collect()
+    (all, starts.windows(2).map(|w| &note[w[0]..w[1]]).collect())
 }
 
 /// The values of a list on one line, as the app writes it.
@@ -276,21 +288,15 @@ fn payload(items: &[Item], price: &str, status: &str) -> Value {
     json!({ "order_id": "7-1", "date": "August 1, 2026", "total": "$9.99", "status": status, "ship_to": "Tester", "items": items })
 }
 
-/// Whether a line stands among the features of a product that is not in `items`. They go with it.
-fn goes(edit: &Edit, n: usize, items: &[Item]) -> bool {
-    let above = edit.lines[..n].iter().rfind(|line| ["features", "header", "link", "name"].contains(&line.what));
-    above.is_some_and(|line| line.what == "features" && !items.iter().any(|i| line.of.contains(&i.id)))
-}
-
 /// Everything of the owner's in the edited note is in the new one, and with its own product.
-fn nothing_lost(edit: &Edit, new: &str, items: &[Item]) -> Result<(), String> {
-    let parts = parts(new, items);
+fn nothing_lost(edit: &Edit, new: &str, items: &[Item], listed: &[Item]) -> Result<(), String> {
+    let (items, parts) = parts(new, items, listed);
     // A line can be moved out of its product altogether, and stay there.
     let above = &new[..new.find(parts[0]).unwrap()];
     let holds = |id: usize, token: &str| {
         items.iter().zip(&parts).any(|(i, part)| i.id == id && tokens_of(part).contains(token)) || tokens_of(above).contains(token)
     };
-    for (_, line) in edit.lines.iter().enumerate().filter(|(n, _)| !goes(edit, *n, items)) {
+    for line in &edit.lines {
         for token in tokens(&line.text) {
             if !line.of.is_empty() && !line.of.iter().any(|id| holds(*id, &token)) || !tokens_of(new).contains(&token) {
                 return Err(format!("{:?} of {:?} is lost or moved", token, line.of));
@@ -315,7 +321,7 @@ fn nothing_lost(edit: &Edit, new: &str, items: &[Item]) -> Result<(), String> {
         let found = values(new, name);
         let right = items.iter().enumerate().all(|(n, i)| found.get(n).is_some_and(|v| v == value(i) || value(i).is_empty() && v == "0"));
         // It can have been moved into the words.
-        if !right && !new.lines().any(|l| l.trim() == line.text) {
+        if !right && !new.contains(&line.text) {
             return Err(format!("{} is {:?}", name, found));
         }
     }
@@ -332,7 +338,7 @@ fn changed_only(edit: &Edit, new: &str, item: &Item, way: &str) -> Result<(), St
     let list = |line: &str| (way == "regenerate" && line.starts_with("tone:")) || (way == "check" && line.starts_with("helpful_votes:"));
     let was: Vec<&Line> = edit.lines.iter().filter(|line| !list(&line.text)).collect();
     let is: Vec<&str> = new.lines().filter(|line| !list(line)).collect();
-    if way == "mark" && was.len() == is.len() && was.iter().zip(&is).all(|(a, b)| a.text == **b) {
+    if ["mark", "check"].contains(&way) && was.len() == is.len() && was.iter().zip(&is).all(|(a, b)| a.text == **b) {
         // It is right already, when its tick was gone or another one stands below its link.
         let ticked = was.iter().any(|line| line.of.contains(&item.id) && line.text.starts_with("- [x] Posted"));
         return if item.posted || ticked { Ok(()) } else { Err("there is no tick".into()) };
@@ -351,8 +357,15 @@ fn changed_only(edit: &Edit, new: &str, item: &Item, way: &str) -> Result<(), St
     if way == "mark" && tokens_of(new) != tokens_of(&text_of(edit)) {
         return Err("words are changed".into());
     }
-    if way != "mark" && !is[same..is.len() - below].join("\n").contains(if way == "regenerate" { "**Title:** " } else { "Fresh words." }) {
+    let fresh = is[same..is.len() - below].join("\n").contains(if way == "regenerate" { "**Title:** " } else { "Fresh words." });
+    // The review check leaves the owner's words alone, and any that somebody typed.
+    let empty = format!("{})\n\n{}\n- [ ]", item.asin, notes::PLACEHOLDER);
+    let worded = || !text_of(edit).replace("\r\n", "\n").contains(&empty);
+    if way != "mark" && !fresh && !(way == "check" && worded()) {
         return Err("the new words are not there".into());
+    }
+    if way == "check" && !tokens_of(&text_of(edit)).is_subset(&tokens_of(new)) {
+        return Err("words are gone".into());
     }
     let read = Layout::read(new);
     let ticked = read.of(item.asin).ok_or("the next request cannot read it")?.posted;
@@ -414,6 +427,9 @@ fn try_edit(v: &Site, file: &Path, edit: &Edit, items: &[Item], n: usize) -> Res
         let new = store::read_text(file).unwrap();
         if status == 200 {
             changed_only(edit, &new, item, way).map_err(|why| format!("{} of {}: {}\n=>\n{}", way, item.name, why, new))?;
+        } else if way == "check" && new != text {
+            // Only the votes have no place in it.
+            changed_only(edit, &new, item, way).map_err(|why| format!("{} of {}: {}\n=>\n{}", way, item.name, why, new))?;
         } else if new != text {
             return Err(format!("{} of {} is refused and the note is changed", way, item.name));
         } else if edit.ordinary {
@@ -447,7 +463,7 @@ fn try_edit(v: &Site, file: &Path, edit: &Edit, items: &[Item], n: usize) -> Res
         if store::read_text(file).unwrap() != text {
             return Err("the sync is refused and the note is changed".into());
         }
-        if edit.ordinary && n % 5 != 4 {
+        if edit.ordinary {
             return Err(format!("the sync is refused: {}", why));
         }
         return Ok(Some(why));
@@ -458,7 +474,7 @@ fn try_edit(v: &Site, file: &Path, edit: &Edit, items: &[Item], n: usize) -> Res
     if edit.what == "nothing" && n.is_multiple_of(5) && as_written && new != text {
         return Err(format!("the same order changes a note that nobody touched\n=>\n{}", new));
     }
-    nothing_lost(edit, &new, &listed).map_err(|why| format!("sync: {}\n=>\n{}", why, new))?;
+    nothing_lost(edit, &new, items, &listed).map_err(|why| format!("sync: {}\n=>\n{}", why, new))?;
     store.create_or_update_order(&mut order.clone(), true).map_err(|why| format!("the next sync is refused: {}\n=>\n{}", why, new))?;
     if store::read_text(file).unwrap() != new {
         return Err(format!("the next sync changes something\n=>\n{}", new));

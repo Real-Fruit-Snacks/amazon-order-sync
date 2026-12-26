@@ -7,9 +7,11 @@ use crate::folders::NoteFinder;
 use crate::gemini::{self, Draft, ReviewItem};
 use crate::js::{self, to_str, to_str_or_empty};
 use crate::jsdate;
+use crate::lists;
 use crate::notes::{self, prop, ItemExtra};
-use crate::owned::{self, Meant, What};
-use crate::sections::Layout;
+use crate::owned::{self, Change, Place, What};
+use crate::sections::{Layout, Section};
+use crate::swap;
 use crate::{elog, log};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{json, Map, Value};
@@ -43,13 +45,13 @@ pub fn tmp_suffix() -> String {
     format!(".tmp-{}-{}", std::process::id(), hex)
 }
 
-fn tmp_path(p: &Path) -> PathBuf {
+pub fn tmp_path(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_os_string();
     s.push(tmp_suffix());
     PathBuf::from(s)
 }
 
-fn transient(e: &std::io::Error) -> bool {
+pub fn transient(e: &std::io::Error) -> bool {
     if e.kind() == std::io::ErrorKind::PermissionDenied {
         return true;
     }
@@ -165,9 +167,17 @@ fn in_use(what: &str, e: &std::io::Error) -> String {
     format!("{} in your notes folder cannot be {} ({}). Close any program that has it open.", GENERATED_DRAFTS, what, io_msg(e))
 }
 
-/// What the record keeps of a draft: its words, and its words with their title.
-fn draft_keys(title: &str, text: &str) -> Vec<String> {
-    [notes::draft_key(text), notes::titled_draft_key(title, text)].into_iter().flatten().collect()
+/// Why a note was not written.
+enum Stop {
+    /// Another program was at work on it.
+    Changed,
+    Why(String),
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Stop {
+        Stop::Why(why)
+    }
 }
 
 pub struct DraftRecord {
@@ -188,10 +198,9 @@ impl DraftRecord {
             || earlier()
             || notes::FALLBACK_REVIEWS.iter().any(|(_, body)| notes::draft_key(body).as_ref() == Some(&key))
     }
-    /// Whether the title and the words of a review are what the app wrote.
+    /// Whether the app wrote all of a review, to the last sign: a draft, or a review from Amazon.
     pub fn wrote(&self, review: &str) -> bool {
-        let (title, text) = notes::title_and_text(review);
-        notes::is_template_draft(review) || notes::titled_draft_key(&title, &text).is_some_and(|key| self.keys.contains(&key))
+        self.keys.contains(&notes::review_key(review))
     }
 }
 
@@ -350,15 +359,15 @@ impl Store {
     /// Write a note as it is, as an editor does.
     #[cfg(test)]
     pub fn overwrite(&self, path: &Path, content: &str) -> std::io::Result<()> {
-        self.write_markdown_atomic(path, content)
+        let written = write_atomic(path, content.as_bytes(), true);
+        self.forget(path);
+        written
     }
 
-    fn write_markdown_atomic(&self, path: &Path, content: &str) -> std::io::Result<()> {
-        let written = write_atomic(path, content.as_bytes(), true);
-        // Forget the old note after the write, so that no lookup during it can bring it back.
+    /// Forget the old note after a write, so that no lookup during it can bring it back.
+    fn forget(&self, path: &Path) {
         self.listed_asins.lock().unwrap().remove(path);
         self.scan.lock().unwrap().files.shift_remove(path);
-        written
     }
 
     // ------------------------------------------------------------------
@@ -389,6 +398,8 @@ impl Store {
     }
 
     fn download_image_inner(&self, url: &str, asin: Option<&Value>) -> Result<Option<Value>, String> {
+        #[cfg(test)]
+        assert!(url.starts_with("http://127.0.0.1"), "a test must not ask another computer for {}", url);
         self.ensure_folder_exists("Orders/assets");
         let assets_dir = self.vault_path("Orders/assets");
         let base = notes::sanitize_id(asin);
@@ -712,7 +723,27 @@ impl Store {
         if items.iter().any(Value::is_null) {
             return Err("Cannot read properties of null (reading 'image')".into());
         }
+        // When the note was saved in the dashboard, in an editor or by another computer meanwhile,
+        // or has only now arrived, start again from what it says now, without another draft.
+        for n in 0..5 {
+            match self.try_order(payload, items.clone(), &order_id, generate_drafts && n == 0, only_new) {
+                Err(Stop::Changed) if only_new => return Ok(false),
+                Err(Stop::Changed) => {}
+                Err(Stop::Why(why)) => return Err(why),
+                Ok(written) => return Ok(written),
+            }
+        }
+        Err(format!("Order-{}.md was not changed, because another program keeps writing to it. Sync again.", order_id))
+    }
 
+    fn try_order(
+        &self,
+        payload: &Value,
+        mut items: Vec<Value>,
+        order_id: &str,
+        generate_drafts: bool,
+        only_new: bool,
+    ) -> Result<bool, Stop> {
         let mut folder = "Orders".to_string();
         if js_truthy(prop(payload, "date")) {
             if let Some(t) = jsdate::parse(&to_str(prop(payload, "date")).replacen("Ordered on ", "", 1)) {
@@ -739,40 +770,77 @@ impl Store {
             values.map_err(|why| format!("{} was not changed, because {}. Give each product one entry, then sync again.", note, why))
         };
         let (ratings, votes, tones) = (list("rating")?, list("helpful_votes")?, list("tone")?);
-        let named: Vec<_> =
-            items.iter().map(|i| (to_str_or_empty(prop(i, "asin")), js::trim(&to_str(prop(i, "name"))).to_string())).collect();
-        let placed = layout.place(&named);
+        let named: Vec<_> = items.iter().map(|i| (to_str_or_empty(prop(i, "asin")), lists::flat(&to_str(prop(i, "name"))))).collect();
+        let mut placed = layout.place(&named);
+        // A product that the order no longer lists stays, unless all that the note has of it is the
+        // app's. When it may be one that the order does list, nobody can tell which.
+        let listed = items.len();
+        let open: Vec<&String> = named.iter().zip(&placed).filter(|(_, place)| place.is_none()).map(|((asin, _), _)| asin).collect();
+        for place in owned::held(&existing, &layout) {
+            let section = &layout.sections[place];
+            if placed.contains(&Some(place)) || open.iter().any(|asin| *asin == layout.asin(section)) {
+                continue;
+            }
+            let value = |field: &str| list(field).map(|all| section.product.and_then(|n| all.get(n)).cloned().unwrap_or_default());
+            items.push(json!({
+                "asin": layout.asin(section),
+                "name": section.name,
+                "brand": value("brand")?,
+                "current_price": value("price")?,
+                "link": value("url")?,
+                "image": section.image,
+                "features": section.features,
+            }));
+            placed.push(Some(place));
+        }
+        let mut order = payload.clone();
+        order["items"] = json!(items);
 
-        // Up to 3.1.1 the app gave its drafts 4 or 5 stars itself. Lower ones are the owner's.
-        let by_app = |stars: f64| stars >= 4.0;
         // First all that needs no picture and no draft, so that a note which has to stay as it is
         // costs neither.
         let mut extras = Vec::new();
-        let mut meant = Vec::new();
+        let mut changes = Vec::new();
         // The items that get a draft, with the stars in their review and the line with these.
         let mut undrafted = Vec::new();
-        for (n, (item, section)) in items.iter().zip(&placed).enumerate() {
-            let written = section.map_or("", |s| s.review());
+        let mut imported = Vec::new();
+        for (n, (item, place)) in items.iter().zip(&placed).enumerate() {
+            let section = place.map(|place| &layout.sections[place]);
+            let written = section.map_or("", Section::review);
             let mut stars = notes::written_rating(written).zip(notes::rating_line(written));
             let own = notes::own_review(written);
             let title_ok = js_truthy(prop(item, "review_title")) && prop(item, "review_title") != Some(&json!("Unknown"));
             let text_ok = js_truthy(prop(item, "review_text")) && prop(item, "review_text") != Some(&json!("Unknown"));
-            let has_imported = js_truthy(prop(item, "is_reviewed")) && title_ok && text_ok;
-            let posted = has_imported || section.is_some_and(|s| s.posted);
-            let mut change = Meant::new(&named[n].0, &[]);
+            let is_posted = js_truthy(prop(item, "is_reviewed")) && title_ok && text_ok;
+            let was_posted = section.is_some_and(|s| s.posted);
+            let picture = to_str_or_empty(prop(item, "image"));
+            let mut change = Change { from: place.map(Place::Section), to: Place::Section(n), picture, ..Change::default() };
+            if is_posted && !was_posted {
+                change.also(What::Posted);
+            }
 
             let template = own.as_deref().is_some_and(notes::is_template_draft);
-            if !posted && (own.is_none() || template) && !self.gemini_api_key.is_empty() && generate_drafts {
-                if template && stars.as_ref().is_some_and(|(stars, _)| by_app(*stars)) {
-                    stars = None;
-                    change.what.push(What::Stars);
+            let is_draft = !is_posted && !was_posted && n < listed && !self.gemini_api_key.is_empty() && generate_drafts;
+            // Only words that the app can tell to be its own make room for others.
+            let import = is_posted && own.as_deref().is_none_or(|own| self.wrote(own));
+            if import || is_draft && (own.is_none() || template) {
+                change.adds.push(What::Words);
+                if own.is_some() {
+                    change.drops.push(What::Words);
                 }
-                change.what.push(What::Words);
-                undrafted.push((n, stars));
+                if notes::made_up_stars(written) {
+                    stars = None;
+                    change.drops.push(What::Stars);
+                }
+                if is_draft {
+                    undrafted.push((n, stars.clone()));
+                }
             }
-            let review = if has_imported {
-                change.what.extend([What::Words, What::Stars, What::Posted]);
-                notes::review_lines(&to_str_or_empty(prop(item, "review_title")), &to_str_or_empty(prop(item, "review_text")))
+            let review = if import {
+                let (title, text) = (to_str_or_empty(prop(item, "review_title")), to_str_or_empty(prop(item, "review_text")));
+                let review = with_rating(stars.map(|(_, line)| line), &title, &text);
+                imported.push(notes::review_lines(&title, &text));
+                change.review = Some((title, text, None));
+                review
             } else if let Some(own) = own {
                 own
             } else if let Some(line) = notes::rating_line(written) {
@@ -780,67 +848,55 @@ impl Store {
             } else {
                 notes::PLACEHOLDER.to_string()
             };
-            change.review = Some(review.clone());
 
             // This item's place in the lists of the note (strict equality: only a string ASIN
-            // can match). Without a number it is the one of its section.
-            let asin_index = match prop(item, "asin") {
+            // can match).
+            let asin_index = section.and_then(|s| s.product).or_else(|| match prop(item, "asin") {
                 Some(Value::String(a)) if !a.is_empty() => layout.products.iter().position(|x| x == a),
-                _ => section.and_then(|s| s.product),
-            };
+                _ => None,
+            });
             let kept = |list: &[String]| asin_index.and_then(|i| list.get(i)).filter(|v| !v.is_empty()).cloned();
             let mut rating: Option<Value> = prop(item, "review_rating").cloned();
             if js_truthy(rating.as_ref()) {
-                change.what.push(What::Rating);
+                change.also(What::Rating);
             } else {
                 rating = kept(&ratings).map(Value::String).or(rating);
             }
             let mut helpful_votes = notes::non_negative_int(prop(item, "helpful_votes"));
             if helpful_votes.is_some() {
-                change.what.push(What::Votes);
+                change.also(What::Votes);
             } else {
                 helpful_votes = kept(&votes).and_then(|v| notes::non_negative_int_str(Some(&v)));
             }
+            let typed = |text: Option<&str>| text.unwrap_or_default().replace("\r\n", "\n");
             extras.push(ItemExtra {
                 image: None,
                 review: Some(review),
-                posted,
+                posted: is_posted || was_posted,
                 rating: Some(rating.filter(|v| !v.is_null()).unwrap_or_else(|| json!(""))),
                 helpful_votes,
                 tone: kept(&tones).unwrap_or_default(),
                 features: section.and_then(|s| notes::kept_features(s.features)),
-                above: section.map_or("", |s| s.above).into(),
-                remark: section.map_or("", |s| s.remark).into(),
-                below: section.map_or("", |s| s.below).into(),
+                name: section.filter(|_| n >= listed).map(|s| [&[s.name][..], &s.below_name].concat().join("\n")),
+                above: typed(section.map(|s| s.above)),
+                remark: typed(section.map(|s| s.remark)),
+                below: typed(section.map(|s| s.below)),
             });
-            meant.push(change);
-        }
-        // A draft of a product that the order no longer lists may go, when every word in it is the
-        // app's.
-        for section in layout.sections.iter().filter(|s| s.clear && !placed.iter().flatten().any(|p| std::ptr::eq(*p, *s))) {
-            if notes::own_review(section.review()).is_some_and(|review| self.draft_record().wrote(&review)) {
-                let mut change = Meant::new(layout.asin(section), &[What::Words, What::Tone]);
-                if notes::written_rating(section.review()).is_some_and(by_app) {
-                    change.what.push(What::Stars);
-                }
-                meant.push(change);
-            }
+            changes.push(change);
         }
         // Use the actual destination, including a previous location when moving a note into its
         // new month failed.
         let build = |target: &Path, extras: &[ItemExtra]| {
             let folder = target.parent().and_then(|dir| dir.strip_prefix(self.vault_path("Orders")).ok());
             let depth = folder.map_or(0, |rel| rel.components().count());
-            notes::keep_properties(notes::build_note(payload, extras, depth, &self.marketplace), &existing)
+            notes::keep_properties(notes::build_note(&order, extras, depth, &self.marketplace), &existing)
         };
-        let stays = |why: String| format!("{} was not changed, because {}", note, why);
-        if existing_file.is_some() {
-            owned::check(&existing, &build(&file_path, &extras), &meant).map_err(stays)?;
-        }
+        check_note(&file_path, &existing, &build(&file_path, &extras), &changes)?;
 
-        let context = self.update_review_context(&items);
-        for (item, extra) in items.iter().zip(&mut extras) {
-            extra.image = self.download_image(prop(item, "image"), prop(item, "asin"));
+        let context = self.update_review_context(&items[..listed]);
+        for (n, (item, extra)) in items.iter().zip(&mut extras).enumerate() {
+            let image = prop(item, "image");
+            extra.image = if n < listed { self.download_image(image, prop(item, "asin")) } else { image.cloned() };
         }
         for (n, stars) in undrafted {
             let item = &items[n];
@@ -854,13 +910,15 @@ impl Store {
                 let (rating, line) = stars.unzip();
                 let draft = self.generate_review(&ReviewItem::from_payload(item), rating, &top, "balanced", None);
                 if js_truthy(Some(&draft.text)) {
-                    let title = to_str(Some(&draft.title));
-                    let text = notes::safe_review_text(&to_str(Some(&draft.text)));
-                    self.remember_generated_draft(&title, &text)?;
+                    let (title, text) = (to_str(Some(&draft.title)), notes::safe_review_text(&to_str(Some(&draft.text))));
                     // The rating is the owner's to give: write only one that was already there.
-                    let review = format!("{}{}", line.map_or(String::new(), |l| l + "\n"), notes::review_lines(&title, &text));
-                    meant[n].review = Some(review.clone());
-                    extras[n].review = Some(review);
+                    let before = extras[n].review.replace(with_rating(line, &title, &text));
+                    changes[n].review = Some((title.clone(), text.clone(), None));
+                    let checked = check_note(&file_path, &existing, &build(&file_path, &extras), &changes);
+                    if let Err(why) = checked.and_then(|_| self.remember_generated_draft(&title, &text)) {
+                        (extras[n].review, changes[n].review) = (before, None);
+                        return Err(why);
+                    }
                 }
                 Ok(())
             });
@@ -869,58 +927,74 @@ impl Store {
             }
         }
 
-        // Images and drafts take time. When the note was saved in the dashboard, in an editor or
-        // by another computer meanwhile, or has only now arrived, start again from what it says
-        // now. It may have moved to another folder.
-        let editing = self.edit();
+        // Images and drafts take time, and the note can have changed. It may have moved to another
+        // folder.
+        let _editing = self.edit();
         let now = find();
         if only_new && now.is_some() {
             return Ok(false);
         }
-        let changed = match &now {
+        if let Some(file) = &now {
             // Another program may have it open, perhaps to change it. The next sync tries again.
-            Some(file) => read_text(file).map_err(|e| io_msg(&e))? != existing,
-            // It is in no folder any more: what was read a moment ago is all there is of it.
-            None => false,
-        };
-        if changed {
-            drop(editing);
-            return self.write_order(payload, false, false);
+            if read_text(file).map_err(|e| io_msg(&e))? != existing {
+                return Err(Stop::Changed);
+            }
         }
-        self.replace_note(now.as_deref(), &file_path, &existing, &|target| build(target, &extras), &meant)?;
+        // When it is in no folder any more, what was read a moment ago is all there is of it.
+        self.replace_note(now.as_deref(), &file_path, &existing, &|target| build(target, &extras), &changes)?;
+        self.remember_posted(&imported);
         Ok(true)
     }
 
     /// Write a note, over the one at `from` when there is one. This is the only way to do that:
-    /// the old text and the new one are compared first, and when something of the owner's would
-    /// be lost or change hands, the old file stays as it is.
+    /// the old text and the one that is written are compared first, and when something of the
+    /// owner's would be lost or change hands, the old file stays as it is.
     fn replace_note(
         &self,
         from: Option<&Path>,
         to: &Path,
         old: &str,
         new: &dyn Fn(&Path) -> String,
-        meant: &[Meant],
-    ) -> Result<(), String> {
-        if !old.is_empty() {
-            owned::check(old, &new(to), meant).map_err(|why| format!("{} was not changed, because {}", file_name_str(to), why))?;
-        }
+        changes: &[Change],
+    ) -> Result<(), Stop> {
         let mut target = to;
-        if let Some(from) = from.filter(|from| *from != to) {
-            if let Err(e) = std::fs::rename(from, to) {
-                elog!("Failed to move file to new folder: {}", e);
-                target = from;
+        let text = loop {
+            let text = new(target);
+            check_note(target, old, &text, changes)?;
+            let Some(from) = from.filter(|from| *from != target) else { break text };
+            match swap::rename_new(from, target) {
+                Ok(()) => break text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound || target.is_file() => return Err(Stop::Changed),
+                Err(e) => {
+                    elog!("Failed to move file to new folder: {}", e);
+                    target = from;
+                }
+            }
+        };
+        let written = swap::replace(target, from.map(|_| old), &text);
+        if let (Err(_), Some(from)) = (&written, from.filter(|from| *from != target)) {
+            if let Err(e) = swap::rename_new(target, from) {
+                elog!("Failed to move file back to its folder: {}", e);
             }
         }
-        self.write_markdown_atomic(target, &new(target)).map_err(|e| io_msg(&e))
+        [from, Some(target)].into_iter().flatten().for_each(|path| self.forget(path));
+        written.map_err(|e| match e {
+            swap::Failed::Changed => Stop::Changed,
+            swap::Failed::Io(e) => Stop::Why(io_msg(&e)),
+        })
     }
 
     /// Write a change to one product into its note. `old` is what the note says now.
-    pub fn change_note(&self, file: &Path, old: &str, new: &str, meant: Meant) -> Result<(), String> {
+    pub fn change_note(&self, file: &Path, old: &str, new: &str, change: Change) -> Result<(), String> {
         if old == new {
             return Ok(());
         }
-        self.replace_note(Some(file), file, old, &|_| new.to_string(), &[meant])
+        self.replace_note(Some(file), file, old, &|_| new.to_string(), &[change]).map_err(|stop| match stop {
+            Stop::Changed => {
+                format!("{} was changed by another program at this moment, so it was left alone. Try again.", file_name_str(file))
+            }
+            Stop::Why(why) => why,
+        })
     }
 
     // ------------------------------------------------------------------
@@ -987,7 +1061,34 @@ impl Store {
     /// Record a draft before it goes into a note. When this fails the draft must not be
     /// written: later it would pass for the owner's own words.
     pub fn remember_generated_draft(&self, title: &str, text: &str) -> Result<(), String> {
-        self.update_draft_record(&draft_keys(title, text))
+        let whole = notes::review_key(&notes::review_lines(title, text));
+        self.update_draft_record(&notes::draft_key(text).into_iter().chain([whole]).collect::<Vec<_>>())
+    }
+
+    /// Record reviews that came from Amazon, so that a newer text from there can take their place
+    /// as long as nobody changes them here. What is not recorded is the owner's.
+    pub fn remember_posted(&self, reviews: &[String]) {
+        let _recording = self.draft_failure.lock().unwrap();
+        let Ok(mut keys) = self.load_generated_drafts() else { return };
+        let before = keys.len();
+        keys.extend(reviews.iter().map(|review| notes::review_key(review)));
+        if keys.len() > before {
+            if let Err(e) = self.save_generated_drafts(&keys) {
+                log!("A review from Amazon counts as your own words from now on. {}", e);
+            }
+        }
+    }
+
+    /// Whether the app can tell that these words are its own: a template, a draft or a review
+    /// from Amazon that nobody has changed. The rating above them may be the owner's.
+    pub fn wrote(&self, review: &str) -> bool {
+        let record = || self.draft_record();
+        notes::is_template_draft(review) || record().wrote(&notes::without_rating(review)) || record().wrote(review)
+    }
+
+    fn save_generated_drafts(&self, keys: &IndexSet<String>) -> Result<(), String> {
+        let body = js::stringify(&json!(keys.iter().collect::<Vec<_>>())) + "\n";
+        write_atomic(&self.generated_drafts_file(), body.as_bytes(), true).map_err(|e| in_use("written", &e))
     }
 
     fn update_draft_record(&self, new: &[String]) -> Result<(), String> {
@@ -998,8 +1099,10 @@ impl Store {
             let (mut keys, mut save) = match self.load_generated_drafts() {
                 Ok(keys) => (keys, !self.generated_drafts_file().exists()),
                 Err(e) if e.lost => {
-                    let unposted = self.reviews()?.into_iter().filter(|(posted, _, _)| !posted);
-                    let keys = unposted.flat_map(|(_, title, text)| draft_keys(&title, &text)).chain([WHOLE_DRAFTS.to_string()]);
+                    // Only the words, which keep a review from Amazon's form. For a write that proves
+                    // nothing.
+                    let unposted = self.reviews()?.into_iter().filter(|(posted, _)| !posted);
+                    let keys = unposted.filter_map(|(_, text)| notes::draft_key(&text)).chain([WHOLE_DRAFTS.to_string()]);
                     (keys.collect(), true)
                 }
                 Err(e) => return Err(e.why),
@@ -1011,8 +1114,8 @@ impl Store {
                     let is_known = |text: &str| {
                         [notes::draft_key(text), notes::earlier_draft_key(text)].iter().flatten().any(|key| keys.contains(key))
                     };
-                    let known = reviews.iter().filter(|(_, _, text)| is_known(text));
-                    let whole: Vec<_> = known.flat_map(|(_, title, text)| draft_keys(title, text)).collect();
+                    let known = reviews.iter().filter(|(_, text)| is_known(text));
+                    let whole: Vec<_> = known.filter_map(|(_, text)| notes::draft_key(text)).collect();
                     keys.extend(whole.into_iter().chain([WHOLE_DRAFTS.to_string()]));
                     save = true;
                 }
@@ -1022,8 +1125,7 @@ impl Store {
             }
             save |= try_again;
             if save {
-                let body = js::stringify(&json!(keys.iter().collect::<Vec<_>>())) + "\n";
-                write_atomic(&self.generated_drafts_file(), body.as_bytes(), true).map_err(|e| in_use("written", &e))?;
+                self.save_generated_drafts(&keys)?;
             }
             Ok(())
         };
@@ -1032,16 +1134,13 @@ impl Store {
         result
     }
 
-    /// Every review: whether it is posted, its title and its words, from the same notes that the
-    /// review form reads.
-    fn reviews(&self) -> Result<Vec<(bool, String, String)>, String> {
+    /// Every review: whether it is posted, and its words, from the same notes that the review form
+    /// reads.
+    fn reviews(&self) -> Result<Vec<(bool, String)>, String> {
         let mut reviews = Vec::new();
         for file in self.walk_orders().into_iter().filter(|f| f.to_string_lossy().ends_with(".md")) {
             let content = read_text(&file).map_err(|e| format!("{} cannot be read ({}).", file_name_str(&file), io_msg(&e)))?;
-            reviews.extend(Layout::read(&content).sections.iter().map(|s| {
-                let (title, text) = notes::title_and_text(s.review());
-                (s.posted, title, text)
-            }));
+            reviews.extend(Layout::read(&content).sections.iter().map(|s| (s.posted, notes::title_and_text(s.review()).1)));
         }
         Ok(reviews)
     }
@@ -1211,6 +1310,16 @@ impl Store {
         }
         best.map(|(f, c, _)| (f, c))
     }
+}
+
+/// Whether `new` may be written over what a note says, with the reason when it may not.
+fn check_note(file: &Path, old: &str, new: &str, changes: &[Change]) -> Result<(), String> {
+    owned::check(old, new, changes).map_err(|why| format!("{} was not changed, because {}", file_name_str(file), why))
+}
+
+/// A review with the line of its rating, when there is one.
+fn with_rating(line: Option<String>, title: &str, text: &str) -> String {
+    format!("{}{}", line.map_or(String::new(), |line| line + "\n"), notes::review_lines(title, text))
 }
 
 /// JS truthiness of a JSON value (None = undefined).

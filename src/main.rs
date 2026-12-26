@@ -18,6 +18,7 @@ mod notes;
 mod owned;
 mod sections;
 mod store;
+mod swap;
 #[cfg(windows)]
 mod tray;
 #[cfg(test)]
