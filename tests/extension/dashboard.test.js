@@ -145,6 +145,19 @@ test('a problem with the record of drafts is shown, and so is a refused draft', 
     assert.match(card.querySelector('.studio-status').textContent, /No draft was written\. The record is in use\./);
 });
 
+test('when a note cannot be changed, the page says why', { skip: SKIP }, async () => {
+    const failure = 'Order-7-1.md was not changed, because it is not clear which product "### Lamp" belongs to.';
+    const { window, cards: [card] } = await reviews([draft('B0FAKE0001')], { failure });
+    await press(card, 'Save draft');
+    assert.equal(card.querySelector('.studio-status').textContent, `Save failed (${failure})`);
+    await press(card, 'Mark posted');
+    assert.equal(window.document.getElementById('error').textContent, `Could not update the note (${failure})`);
+
+    window.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    await press(card, 'Save draft');
+    assert.match(card.querySelector('.studio-status').textContent, /the app does not answer/);
+});
+
 test('a bulk regenerate never makes up a rating', { skip: SKIP }, async () => {
     const { panel, cards, sent } = await reviews([draft('B0FAKE0001', { draftRating: '2' }), draft('B0FAKE0002')]);
     for (const card of cards) card.querySelector('.selbox').click();
