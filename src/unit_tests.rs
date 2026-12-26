@@ -385,6 +385,34 @@ fn names_keep_their_quotes_and_signs() {
 }
 
 #[test]
+fn every_line_of_a_review_comes_back() {
+    let note = notes::build_note(&order("9-2", json!([widget("B0LINES001"), widget("B0LINES002")])), &[], 2, "amazon.com");
+    let texts = ["Good:\n- [ ] cheap\n- [x] light\nBad: nothing.", "--- Fit ---\nTight.\n--- Colour ---\nBlue.", "One.\n\nTwo -- three."];
+    for note in [note.clone(), note.replace('\n', "\r\n")] {
+        for text in texts {
+            for (n, asin) in ["B0LINES001", "B0LINES002"].into_iter().enumerate() {
+                let saved = notes::update_review_block(&note, asin, "A title", text, Some(4.0)).unwrap();
+                for (saved, posted) in [(saved.clone(), false), (notes::set_checkbox(&saved, asin, true).0, true)] {
+                    let items = notes::parse_note(&saved, "", 0.0, &|_| None).unwrap().order["items"].clone();
+                    assert_eq!(items[n]["reviewText"], text);
+                    assert_eq!(items[n]["draftRating"], "4");
+                    assert_eq!(items[n]["posted"], posted);
+                    assert_eq!((&items[1 - n]["reviewText"], &items[1 - n]["posted"]), (&json!(""), &json!(false)));
+                    let block = saved.split(notes::REVIEW_HEADER).nth(n + 1).unwrap();
+                    assert_eq!(notes::review_in_block(block), Some(("A title".into(), text.into())));
+                }
+            }
+        }
+        // A line that would read as another product, or as the end of this one, is changed.
+        let saved = notes::update_review_block(&note, "B0LINES001", "A title", "### Good\nLight.\n---\nCheap.", None).unwrap();
+        let items = notes::parse_note(&saved, "", 0.0, &|_| None).unwrap().order["items"].clone();
+        assert_eq!(items[0]["reviewText"], "#### Good\nLight.\n- - -\nCheap.");
+        assert_eq!(items[1]["name"], "Widget B0LINES002");
+        assert!(notes::update_review_block(&saved, "B0LINES002", "Second", "Words.", None).unwrap().contains("**Title:** Second"));
+    }
+}
+
+#[test]
 fn t37_guidance() {
     let g = notes::guidance_for("login-required");
     assert_eq!(g["message"], "Your Amazon session expired.");

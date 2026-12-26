@@ -365,8 +365,10 @@ pub fn image_path_from_url(url: Option<&Value>, asin: Option<&Value>) -> Option<
     Some(Value::String(format!("assets/{}.{}", sanitize_id(asin), ext)))
 }
 
+/// Changes the lines of a review that would end it, or start another product, in a note.
 pub fn safe_review_text(s: &str) -> String {
-    js::replace_str(re(r"^[ \t]*-{3,}[ \t]*$", "gm"), s, true, "- - -")
+    let s = js::replace_str(re(r"^[ \t]*-{3,}[ \t]*$", "gm"), s, true, "- - -");
+    js::replace_str(re(r"^###(?=\s)", "gm"), &s, true, "####")
 }
 
 pub fn without_placeholder(block: &str) -> String {
@@ -590,6 +592,9 @@ pub fn parse_order_date(s: &str) -> Option<f64> {
 
 const POSTED_RE: &str = r"- \[\s*[xX]\s*\]\s*Posted to Amazon\?";
 
+/// What follows the text of a review: the checkbox, or the line between two products.
+const REVIEW_END: &str = r"(?=\r?\n- \[[^\]\n]*\]\s*Posted to Amazon\?|\r?\n---[ \t]*(?:\r?\n|$)|$)";
+
 pub fn is_posted_block(block: &str) -> bool {
     js::test(re(POSTED_RE, ""), block)
 }
@@ -626,7 +631,7 @@ pub fn parse_note(content: &str, rel_path: &str, modified: f64, image_for: &dyn 
         let asin = get(&asins, i);
         let name = find(re(r"^###\s+(.+)$", "m"), block).map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string());
         let title = find(re(r"\*\*Title:\*\*\s*(.+)", ""), block).map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string());
-        let review_text = find(re(r"\*\*Review:\*\*[ \t]*([\s\S]*?)(?=\r?\n- \[|\r?\n---|$)", ""), block)
+        let review_text = find(re(&format!(r"\*\*Review:\*\*[ \t]*([\s\S]*?){}", REVIEW_END), ""), block)
             .map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string())
             .unwrap_or_default();
         let draft_rating = find(re(r"\*\*Rating:\*\*\s*([1-5])(?!\d)", ""), block).map(|m| m.group(block, 1).unwrap_or("").to_string());
@@ -718,7 +723,7 @@ pub fn existing_review(block: &str) -> Option<String> {
 /// None while it is empty.
 pub fn review_in_block(block: &str) -> Option<(String, String)> {
     let title = find(re(r"\*\*Title:\*\*\s*(.+)", ""), block)?;
-    let text = find(re(r"\*\*Review:\*\*\s*([\s\S]*?)(?=\n- \[|\n---|$)", ""), block)?;
+    let text = find(re(&format!(r"\*\*Review:\*\*\s*([\s\S]*?){}", REVIEW_END), ""), block)?;
     let title = js::trim(title.group(block, 1).unwrap_or("")).to_string();
     let text = js::trim(text.group(block, 1).unwrap_or("")).to_string();
     let written = !title.is_empty() && !text.is_empty() && !text.contains("Write your review for this item below");
