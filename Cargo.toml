@@ -24,7 +24,7 @@ fancy-regex = "0.14"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 url = "2"
 percent-encoding = "2"
-getrandom = "0.3"
+getrandom = "0.4"
 indexmap = "2"
 
 [target.'cfg(unix)'.dependencies]
