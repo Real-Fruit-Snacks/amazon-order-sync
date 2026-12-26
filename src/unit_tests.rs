@@ -131,13 +131,9 @@ impl Drop for Mock {
     }
 }
 
+/// Patient, because many tests count requests: on a busy computer a short timeout adds a retry.
 fn endpoint(base: &str) -> Endpoint {
-    Endpoint { base_url: base.to_string(), timeout_ms: 300, wait_scale: 0.0 }
-}
-
-/// For tests that count requests: on a busy computer the short timeout can add a retry.
-fn patient_endpoint(base: &str) -> Endpoint {
-    Endpoint { timeout_ms: 10_000, ..endpoint(base) }
+    Endpoint { base_url: base.to_string(), timeout_ms: 10_000, wait_scale: 0.0 }
 }
 
 fn gcfg(dir: &Path, base: &str, limit: i64) -> GeminiConfig {
@@ -877,7 +873,7 @@ fn a_note_edited_while_a_draft_is_written_keeps_the_edit() {
         draft_reply("T", "B")
     });
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     sync(&store, order("2-1", items));
     assert!(mock.count() > 0);
     assert!(std::fs::read_to_string(&file).unwrap().contains("Saved during the sync."));
@@ -1014,7 +1010,7 @@ fn a_regenerated_draft_leaves_words_written_meanwhile() {
         draft_reply("T", "From Gemini.")
     });
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     let regenerate = || http::regenerate(&store, &json!({ "asin": "B0REGEN001", "orderId": "2-2", "rating": 3 })).unwrap();
     let reply = regenerate();
     assert_eq!(reply.status, 409);
@@ -1043,7 +1039,7 @@ fn a_note_that_cannot_be_read_again_is_not_overwritten() {
         draft_reply("T", "From Gemini.")
     });
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     let let_go = {
         let held = Arc::clone(&held);
         std::thread::spawn(move || {
@@ -1259,7 +1255,6 @@ fn the_gemini_key_is_sent_in_a_header_only() {
     let mock = Mock::new(|n, _, _| if n == 0 { json_reply(503, json!({})) } else { draft_reply("T", "B") });
     let mut cfg = gcfg(t.path(), &mock.url, 10);
     cfg.api_key = " fake-key ".into();
-    cfg.endpoint = patient_endpoint(&mock.url);
     gen(&cfg, &item("Widget", None), 5.0);
     assert_eq!(*mock.keys.lock().unwrap(), ["fake-key", "fake-key"], "a retry carries it too");
     for (url, body) in mock.calls.lock().unwrap().iter() {
@@ -1284,8 +1279,10 @@ fn t83_503_retries_and_400_fails_fast() {
 #[test]
 fn t87_timeout_aborts_and_retries() {
     let t = TempDir::new("gtimeout");
-    let mock = Mock::new(|n, _, _| if n == 0 { Reply::Hang(Duration::from_millis(1500)) } else { draft_reply("After hang", "B") });
-    let d = gen(&gcfg(t.path(), &mock.url, 10), &item("W", Some("B0TIMEOUT1")), 5.0);
+    let mock = Mock::new(|n, _, _| if n == 0 { Reply::Hang(Duration::from_secs(60)) } else { draft_reply("After hang", "B") });
+    let mut cfg = gcfg(t.path(), &mock.url, 10);
+    cfg.endpoint.timeout_ms = 1_500;
+    let d = gen(&cfg, &item("W", Some("B0TIMEOUT1")), 5.0);
     assert_eq!((d.title, d.text), (json!("After hang"), json!("B")));
     assert_eq!(mock.count(), 2, "the timed-out request is retried once");
 }
@@ -1426,7 +1423,7 @@ fn sync_drafts_leave_the_rating_to_the_owner() {
     let t = TempDir::new("unrated");
     let mock = Mock::new(|n, _, _| draft_reply(&format!("Title {}", n), &format!("Body {}", n)));
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 2 }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     let prompt = |n: usize| {
         let body = js::json_parse(&mock.calls.lock().unwrap()[n].1).unwrap();
         body["contents"][0]["parts"][0]["text"].as_str().unwrap().to_string()
@@ -1471,7 +1468,7 @@ fn an_unedited_draft_never_reaches_the_review_form() {
     let t = TempDir::new("unedited");
     let mock = Mock::new(|_, _, _| draft_reply("Quiet fan", "Quiet at night.\n\nThe cord is short."));
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 10 }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     let untouched = json!({ "error": "This review still counts as unedited, so the form stays empty. Change at least one word in the dashboard, save it, then reload this page." });
 
     sync(&store, order("8-1", json!([widget("B0FILL0001")])));
@@ -1530,7 +1527,7 @@ fn drafts_from_an_earlier_version_count_as_unedited_once() {
 
 fn drafting_store(dir: &Path, mock: &Mock) -> Store {
     let mut store = store_with(dir, json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 50 }));
-    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store.gemini_endpoint = endpoint(&mock.url);
     store
 }
 
@@ -1789,7 +1786,9 @@ fn t57_dismiss_during_a_confirming_write_stays_dismissed() {
     *h.state_save_delay_once.lock().unwrap() = 400;
     let h2 = Arc::clone(&h);
     let confirm = std::thread::spawn(move || h2.record_missing_sighting(asin, "Race Widget"));
-    std::thread::sleep(Duration::from_millis(100));
+    while *h.state_save_delay_once.lock().unwrap() != 0 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(h.clear_missing_review(asin), "the entry exists mid-write, so the dismiss succeeds");
     confirm.join().unwrap();
     assert!(h.state().missing(asin).is_none());

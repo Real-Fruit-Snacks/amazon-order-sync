@@ -393,9 +393,12 @@ async function both(opts, script, { compareLogs = false } = {}) {
             }
             if (compareLogs) {
                 const logs = (await ctx.call('GET', '/api/logs', undefined, {}, { record: false })).json;
-                // Repeats of one line (the waiting ticks) collapse: how many land
-                // before the watchdog depends on timer jitter, not on the server.
-                result.logs = logs.lines.map((l) => maskString(l.text, ctx)).filter((l, i, a) => i === 0 || l !== a[i - 1]);
+                // How many waiting ticks land between two steps depends on how busy the
+                // computer is, not on the server. The stalled run always has some.
+                const lines = logs.lines.map((l) => maskString(l.text, ctx));
+                const tick = (l) => l.startsWith('…waiting for extension: ');
+                result.ticks = lines.filter((l) => tick(l) && l.includes(': 0 client lines, 0 orders'))[0] ?? 'none';
+                result.logs = lines.filter((l, i, a) => !tick(l) && (i === 0 || l !== a[i - 1]));
             }
             return result;
         } finally {
