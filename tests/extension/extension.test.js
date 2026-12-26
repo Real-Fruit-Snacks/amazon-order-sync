@@ -216,6 +216,12 @@ test('an order card becomes one order with its items', { skip: SKIP }, async () 
     assert.deepEqual(second.items, []);
 });
 
+test('a product whose picture has no text goes by its number', { skip: SKIP }, async () => {
+    const page = open(ORDERS_URL, ORDERS.replace(/alt="[^"]*"/, 'alt=" "'), { pages: { '/dp/B0FAKE0001': PRODUCT, '/gp/product/B0FAKE0002': PRODUCT } });
+    await page.send('trigger_sync');
+    assert.equal(page.sent('/api/sync')[0].items[0].name, 'Product B0FAKE0001');
+});
+
 test('a review found on Amazon comes back with the order', { skip: SKIP }, async () => {
     const page = open(ORDERS_URL, ORDERS, {
         pages: {
