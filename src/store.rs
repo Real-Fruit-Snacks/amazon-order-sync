@@ -151,6 +151,8 @@ struct ListedAsins {
 
 /// The app's record of the drafts it wrote, in the notes folder.
 const GENERATED_DRAFTS: &str = ".generated-drafts.json";
+/// In a record whose keys are of whole drafts. Up to 3.2.0 they ended at a line with `- [` or `---`.
+const WHOLE_DRAFTS: &str = "whole-drafts";
 
 struct RecordError {
     /// Missing or damaged, as opposed to a file that cannot be opened right now.
@@ -174,8 +176,10 @@ impl DraftRecord {
     /// template. When the record cannot be read, every review may be.
     pub fn is_unedited(&self, text: &str) -> bool {
         let Some(key) = notes::draft_key(text) else { return false };
+        let earlier = || !self.keys.contains(WHOLE_DRAFTS) && notes::earlier_draft_key(text).is_some_and(|key| self.keys.contains(&key));
         !self.readable
             || self.keys.contains(&key)
+            || earlier()
             || notes::FALLBACK_REVIEWS.iter().any(|(_, body)| notes::draft_key(body).as_ref() == Some(&key))
     }
 }
@@ -985,9 +989,24 @@ impl Store {
         let update = || {
             let (mut keys, mut save) = match self.load_generated_drafts() {
                 Ok(keys) => (keys, !self.generated_drafts_file().exists()),
-                Err(e) if e.lost => (self.unposted_reviews()?, true),
+                Err(e) if e.lost => {
+                    let unposted = self.reviews()?.into_iter().filter(|(posted, _)| !posted);
+                    let keys = unposted.filter_map(|(_, text)| notes::draft_key(&text)).chain([WHOLE_DRAFTS.to_string()]);
+                    (keys.collect(), true)
+                }
                 Err(e) => return Err(e.why),
             };
+            if !keys.contains(WHOLE_DRAFTS) {
+                // Reviews that count as unedited by the words before such a line still do.
+                let earlier = if keys.is_empty() { Ok(Vec::new()) } else { self.reviews() };
+                if let Ok(reviews) = earlier {
+                    let known = |text: &String| notes::earlier_draft_key(text).is_some_and(|key| keys.contains(&key));
+                    let whole: Vec<_> =
+                        reviews.iter().filter(|(_, text)| known(text)).filter_map(|(_, text)| notes::draft_key(text)).collect();
+                    keys.extend(whole.into_iter().chain([WHOLE_DRAFTS.to_string()]));
+                    save = true;
+                }
+            }
             save |= key.is_some_and(|key| keys.insert(key)) || try_again;
             if save {
                 let body = js::stringify(&json!(keys.iter().collect::<Vec<_>>())) + "\n";
@@ -1000,23 +1019,30 @@ impl Store {
         result
     }
 
-    /// Every review that is not posted yet, from the same notes that the review form reads.
-    fn unposted_reviews(&self) -> Result<IndexSet<String>, String> {
-        let mut keys = IndexSet::new();
+    /// The words of every review and whether it is posted, from the same notes that the review
+    /// form reads.
+    fn reviews(&self) -> Result<Vec<(bool, String)>, String> {
+        let mut reviews = Vec::new();
         for file in self.walk_orders().into_iter().filter(|f| f.to_string_lossy().ends_with(".md")) {
             let content = read_text(&file).map_err(|e| format!("{} cannot be read ({}).", file_name_str(&file), io_msg(&e)))?;
-            let unposted = Layout::read(&content).sections.into_iter().filter(|s| !s.posted);
-            keys.extend(unposted.filter_map(|s| notes::draft_key(&notes::review_text(s.review()))));
+            reviews.extend(Layout::read(&content).sections.iter().map(|s| (s.posted, notes::review_text(s.review()))));
         }
-        Ok(keys)
+        Ok(reviews)
     }
 
     /// Earlier versions did not record what they generated. The first time this one opens notes
     /// that have had Gemini drafts, or when the record was lost, it cannot tell which reviews
     /// the owner has changed, so all that are not posted yet count as unedited.
     pub fn record_earlier_drafts(&self) {
-        if !self.load_generated_drafts().is_err_and(|e| e.lost) {
-            return;
+        match self.load_generated_drafts() {
+            Ok(keys) if !keys.is_empty() && !keys.contains(WHOLE_DRAFTS) => {
+                if let Err(why) = self.update_draft_record(None) {
+                    elog!("Failed to update the record of the drafts so far. {}", why);
+                }
+                return;
+            }
+            Err(e) if e.lost => {}
+            _ => return,
         }
         match self.update_draft_record(None) {
             Ok(()) => log!("Reviews that are not posted yet count as unedited until you change a word in them."),

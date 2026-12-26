@@ -338,6 +338,41 @@ fn words_beside_the_review_stay_where_they_are() {
     assert!(v.text().contains("Typed above the link.") && v.text().contains("Typed below the box."));
 }
 
+#[test]
+fn a_change_anywhere_in_a_draft_makes_it_the_owners() {
+    let draft = "Good:\n--- Fit ---\nIt fits.";
+    let t = TempDir::new("whole");
+    let mock = Mock::new(move |_, _, _| draft_reply("A title", draft));
+    let store = drafting_store(t.path(), &mock);
+    sync(&store, order("7-2", json!([widget(A)])));
+    let file = store.find_order_file("7-2").unwrap();
+    let drafted = store::read_text(&file).unwrap();
+    assert!(drafted.contains(draft) && offered(&store, A)["error"].is_string());
+    for own in ["Good:\n--- Fit ---\nToo wide for me.", "Good:\n--- Fit ---\nIt fits.\n- [x] my own words"] {
+        store.write_markdown_atomic(&file, &drafted.replace(draft, own)).unwrap();
+        assert_eq!(offered(&store, A)["text"], own);
+    }
+}
+
+#[test]
+fn a_draft_of_3_2_0_still_counts_as_unedited() {
+    let draft = "Good:\n--- Fit ---\nIt fits.";
+    let t = TempDir::new("earlier");
+    let mock = Mock::new(move |_, _, _| draft_reply("A title", draft));
+    let store = drafting_store(t.path(), &mock);
+    sync(&store, order("7-6", json!([widget(A)])));
+    // That version knew a draft by the words before such a line.
+    let record = json!([notes::draft_key("Good:")]).to_string();
+    std::fs::write(t.path().join(".generated-drafts.json"), record).unwrap();
+    assert!(offered(&store, A)["error"].is_string());
+    store.record_earlier_drafts();
+    assert!(offered(&store, A)["error"].is_string());
+    let file = store.find_order_file("7-6").unwrap();
+    let own = store::read_text(&file).unwrap().replace("It fits.", "Too wide for me.");
+    store.write_markdown_atomic(&file, &own).unwrap();
+    assert_eq!(offered(&store, A)["text"], "Good:\n--- Fit ---\nToo wide for me.");
+}
+
 /// A line of a note, and what it is.
 type Line = (String, String);
 

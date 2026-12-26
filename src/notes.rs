@@ -249,15 +249,20 @@ pub fn rating_line(review: &str) -> Option<String> {
 }
 
 /// Identifies a draft by its words, so that spacing, punctuation and capitals do not count as
-/// an edit. Stops where the review ends in a note. None when there are no words.
+/// an edit. None when there are no words.
 pub fn draft_key(text: &str) -> Option<String> {
-    let end = ["\n- [", "\n---"].iter().filter_map(|stop| text.find(stop)).min().unwrap_or(text.len());
-    let words: String = text[..end].chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    let words: String = text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
     if words.is_empty() {
         return None;
     }
     let hash = words.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
     Some(format!("{:016x}", hash))
+}
+
+/// The key that versions up to 3.2.0 gave a text with such a line in it: of the words before.
+pub fn earlier_draft_key(text: &str) -> Option<String> {
+    let end = ["\n- [", "\n---"].iter().filter_map(|stop| text.find(stop)).min()?;
+    draft_key(&text[..end])
 }
 
 /// What the owner has written in the review section of a note, or None without a title or words.

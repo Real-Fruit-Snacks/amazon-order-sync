@@ -293,7 +293,9 @@ fn a_draft_is_known_by_its_words() {
     let draft = "It\u{2019}s quiet, and the 2 m cable reaches.\n\nNo fan noise.";
     assert_eq!(key(draft), key("It's quiet \u{2014} and the 2 m cable reaches.\r\nNo FAN noise!"));
     assert_ne!(key(draft), key("It\u{2019}s quiet, and the 3 m cable reaches.\n\nNo fan noise."));
-    assert_eq!(key("Body\n---\nrest"), key("Body"), "a note ends the review at a rule");
+    // The whole text counts, also after a line that looks like the end of a review.
+    assert_ne!(key("Body\n---\nrest"), key("Body"));
+    assert_ne!(key("Body\n- [x] my own words"), key("Body"));
     assert_ne!(key("Très bien"), key("Tres bien"));
     assert_eq!(notes::draft_key(" -- ... "), None);
 }
