@@ -394,8 +394,30 @@ pub fn draft_key(text: &str) -> Option<String> {
     Some(format!("{:016x}", hash))
 }
 
-pub fn has_review_content(block: &str) -> bool {
-    js::test(re(r"\*\*(Title|Review):\*\*[ \t]*\S", ""), block)
+/// What the owner has written in the review section of a note, or None without a title or words.
+/// Words above the empty "Review" label, or without that label, go behind it, where the
+/// dashboard and the review form look for them.
+pub fn own_review(section: &str) -> Option<String> {
+    let own = without_placeholder(section);
+    let mut words = own.clone();
+    let mut take = |label: &str| {
+        let found = find(re(label, "m"), &words)?;
+        let text = js::trim(found.text(&words)).to_string();
+        words.replace_range(found.start..found.end, "");
+        Some(text)
+    };
+    let rating = take(r"^\*\*Rating:\*\*[ \t]*[\d.,\/]*[ \t]*(?:stars?|[★☆⭐]+)?");
+    let title = take(r"^\*\*Title:\*\*.*$").filter(|line| line != "**Title:**");
+    take(r"\*\*Review:\*\*");
+    let words = js::trim(&words);
+    if words.is_empty() {
+        return title.map(|_| own);
+    }
+    if js::test(re(r"\*\*Review:\*\*\s*\S", ""), &own) {
+        return Some(own);
+    }
+    let lines = [rating, title, Some(format!("**Review:** {}", words))];
+    Some(lines.into_iter().flatten().collect::<Vec<_>>().join("\n"))
 }
 
 // ---------------------------------------------------------------------------

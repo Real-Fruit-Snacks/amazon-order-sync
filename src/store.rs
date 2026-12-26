@@ -731,8 +731,7 @@ impl Store {
                 if let Some(block) = notes::product_part(&existing, &asin_s).map(|part| &existing[part]) {
                     if let Some(own_raw) = notes::existing_review(block) {
                         owner_rating = notes::written_rating(&own_raw);
-                        let own = notes::without_placeholder(&own_raw);
-                        if notes::has_review_content(&own) {
+                        if let Some(own) = notes::own_review(&own_raw) {
                             if !self.gemini_api_key.is_empty() && notes::is_template_draft(&own) {
                                 template_review = own;
                             } else {

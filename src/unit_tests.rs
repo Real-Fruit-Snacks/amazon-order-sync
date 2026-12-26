@@ -500,8 +500,8 @@ fn v220_review_helpers() {
         notes::without_placeholder("> *Write your review for this item below...*\n**Rating:** \n**Review:** hi"),
         "**Rating:** \n**Review:** hi"
     );
-    assert!(!notes::has_review_content("**Rating:** \n**Review:** "));
-    assert!(notes::has_review_content("**Title:** Fine\n**Review:** "));
+    assert_eq!(notes::own_review("**Rating:** \n**Review:** "), None);
+    assert_eq!(notes::own_review("**Title:** Fine\n**Review:** ").as_deref(), Some("**Title:** Fine\n**Review:**"));
     assert_eq!(notes::safe_review_text("a\n  ----  \nb"), "a\n- - -\nb");
     let items = [json!({ "asin": "A" }), json!({ "asin": "A" }), json!({ "asin": "" }), json!({ "asin": "" })];
     assert_eq!(notes::dedupe_items_by_asin(&items, Some(&json!("x"))).len(), 3);
@@ -692,6 +692,43 @@ fn v220_typed_review_survives_resync() {
     std::fs::write(&file, &saved).unwrap();
     store.create_or_update_order(&mut payload(), true).unwrap();
     assert!(std::fs::read_to_string(&file).unwrap().contains("Cons: loud"));
+}
+
+#[test]
+fn words_typed_anywhere_in_the_review_survive_a_sync() {
+    let t = TempDir::new("anywhere");
+    let store = store_with(t.path(), json!({}));
+    let hint = "> *Write your review for this item below...*\n";
+    sync(&store, order("9-5", json!([widget("B0TYPED001")])));
+    let file = store.find_order_file("9-5").unwrap();
+    let empty = store::read_text(&file).unwrap();
+    for (typed, rating, title, words) in [
+        ("**Rating:** \n**Review:** \nMy words.\n\nMore.\n", "", "", "My words.\n\nMore."),
+        ("My words.\nMore.\n**Rating:** \n**Review:** \n", "", "", "My words.\nMore."),
+        ("My words.\n**Rating:** 4 stars\n**Review:** \n", "4", "", "My words."),
+        ("**Rating:** 2\n**Title:** Mine\nMy words.\n**Review:** \n", "2", "Mine", "My words."),
+        ("My words.\n", "", "", "My words."),
+        ("**Title:** Mine\n**Review:** \n", "", "Mine", ""),
+        ("**Title:** Mine\n**Review:** My words.\nMore: **bold**\n", "", "Mine", "My words.\nMore: **bold**"),
+        ("**Rating:** 3 ★\n**Review:** \n", "3", "", ""),
+    ] {
+        for start in [hint, ""] {
+            let note = empty.replace(notes::PLACEHOLDER, &format!("{}{}", start, typed.trim_end_matches('\n')));
+            assert!(note != empty);
+            for note in [note.clone(), note.replace('\n', "\r\n")] {
+                store.write_markdown_atomic(&file, &note).unwrap();
+                // The second sync reads what the first one wrote.
+                for _ in 0..2 {
+                    sync(&store, order("9-5", json!([widget("B0TYPED001")])));
+                    let p = notes::parse_note(&store::read_text(&file).unwrap(), "", 0.0, &|_| None).unwrap().order;
+                    let item = &p["items"][0];
+                    let kept = item["reviewText"].as_str().unwrap().replace('\r', "");
+                    assert_eq!((kept.as_str(), item["reviewTitle"].as_str().unwrap()), (words, title), "{:?}", typed);
+                    assert_eq!(item["draftRating"], rating, "{:?}", typed);
+                }
+            }
+        }
+    }
 }
 
 #[test]
