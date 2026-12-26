@@ -593,7 +593,7 @@ pub fn parse_order_date(s: &str) -> Option<f64> {
 const POSTED_RE: &str = r"- \[\s*[xX]\s*\]\s*Posted to Amazon\?";
 
 /// What follows the text of a review: the checkbox, or the line between two products.
-const REVIEW_END: &str = r"(?=\r?\n- \[[^\]\n]*\]\s*Posted to Amazon\?|\r?\n---[ \t]*(?:\r?\n|$)|$)";
+const REVIEW_END: &str = r"(?=\r?\n(?:- \[[^\]\n]*\]\s*)?Posted to Amazon\?|\r?\n---[ \t]*(?:\r?\n|$)|$)";
 
 pub fn is_posted_block(block: &str) -> bool {
     js::test(re(POSTED_RE, ""), block)
@@ -701,10 +701,13 @@ fn review_span(block: &str) -> Option<(usize, usize)> {
             None => link_idx + REVIEW_LINK.len(),
         };
     }
-    let posted_idx = js::index_of(block, "Posted to Amazon?", search_start)?;
-    let end = match js::last_index_of(block, "- [", posted_idx) {
-        Some(cb) if cb >= search_start => cb,
-        _ => posted_idx,
+    let end = match js::index_of(block, "Posted to Amazon?", search_start) {
+        Some(posted_idx) => match js::last_index_of(block, "- [", posted_idx) {
+            Some(cb) if cb >= search_start => cb,
+            _ => posted_idx,
+        },
+        // Someone deleted the line with the checkbox. The review goes on to the end of the product.
+        None => js::find_at(re(r"\r?\n---[ \t]*(?:\r?\n|$)", ""), block, search_start).map_or(block.len(), |m| m.start),
     };
     Some((search_start, end))
 }
@@ -768,24 +771,37 @@ pub fn set_frontmatter_array_value(md: &str, field: &str, asin: &str, value: &st
     Some(format!("{}---{}{}{}---{}", &md[..m.start], nl, new_fm, nl, &md[m.end..]))
 }
 
-/// Flip the checkbox inside the first block (split on `---` lines) that
-/// holds the ASIN and a review section. Returns (new content, changed).
-pub fn set_checkbox(content: &str, asin: &str, posted: bool) -> (String, bool) {
-    let mut parts = js::split(re(r"(\r?\n---\r?\n)", ""), content);
-    let wanted = if posted { "x" } else { " " };
-    let mut changed = false;
-    for p in parts.iter_mut() {
-        if !p.contains(asin) || !p.contains(REVIEW_HEADER) {
-            continue;
+/// The part of a note with the review of one product: the first one between `---` lines that has
+/// its number and a review section. A note without the number there, because someone deleted
+/// the link, has the product at its place in the list.
+pub fn product_part(content: &str, asin: &str) -> Option<std::ops::Range<usize>> {
+    let mut start = 0;
+    let lines = js::find_all(re(r"\r?\n---\r?\n", ""), content);
+    for (end, next) in lines.iter().map(|m| (m.start, m.end)).chain([(content.len(), content.len())]) {
+        let part = &content[start..end];
+        if part.contains(asin) && part.contains(REVIEW_HEADER) {
+            return Some(start..end);
         }
-        let updated = replace_first(r"- \[[ xX]\](\s*Posted to Amazon\?)", "", p, &format!("- [{}]$1", wanted));
-        if updated != *p {
-            *p = updated;
-            changed = true;
-        }
-        break;
+        start = next;
     }
-    (parts.concat(), changed)
+    find_item_block(content, asin).map(|b| b.start..b.end)
+}
+
+/// Tick or clear the checkbox of a product. Returns (new content, changed).
+pub fn set_checkbox(content: &str, asin: &str, posted: bool) -> (String, bool) {
+    let Some(part) = product_part(content, asin) else { return (content.to_string(), false) };
+    let old = &content[part.clone()];
+    let wanted = if posted { "x" } else { " " };
+    let mut new = replace_first(r"- \[[ xX]\](\s*Posted to Amazon\?)", "", old, &format!("- [{}]$1", wanted));
+    if posted && !is_posted_block(&new) {
+        // Someone deleted the checkbox, or the whole line.
+        if let Some((_, end)) = review_span(old) {
+            let line = if old[end..].starts_with("Posted to Amazon?") { "- [x] " } else { "\n- [x] Posted to Amazon?" };
+            new = format!("{}{}{}", &old[..end], line, &old[end..]);
+        }
+    }
+    let changed = new != old;
+    (format!("{}{}{}", &content[..part.start], new, &content[part.end..]), changed)
 }
 
 // ---------------------------------------------------------------------------

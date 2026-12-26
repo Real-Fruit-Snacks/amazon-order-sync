@@ -1023,7 +1023,7 @@ fn with_lists_on_lines(note: &str) -> String {
     let mut out = String::new();
     for line in head.lines() {
         let Some((field, list)) = line.split_once(": [") else {
-            out.push_str(&format!("{}\n", line));
+            out.push_str(&format!("{}\n", line.replace('"', "")));
             continue;
         };
         out.push_str(&format!("{}:\n", field));
@@ -1048,14 +1048,20 @@ fn lists_that_an_editor_rewrote_are_read_and_kept() {
     let text = notes::update_review_block(&text, "B0LISTS002", "Mine", "My own words.", Some(2.0)).unwrap();
     let text = notes::set_frontmatter_array_value(&text, "tone", "B0LISTS002", "concise").unwrap();
     store.write_markdown_atomic(&file, &text).unwrap();
-    let items = || site.get("/api/orders")["orders"][0]["items"].clone();
+    let whole = || {
+        let mut order = site.get("/api/orders")["orders"][0].clone();
+        order["modified"] = json!(0);
+        order
+    };
+    let items = || whole()["items"].clone();
     let before = items();
+    let whole_before = whole();
     assert_eq!((&before[0]["rating"], &before[0]["helpfulVotes"], &before[1]["tone"]), (&json!("5"), &json!(3), &json!("concise")));
 
     let rewritten = with_lists_on_lines(&text);
     assert!(rewritten.contains("\nrating:\n  - 5\n  - 2\n") && rewritten.contains("\ntone:\n  - \"\"\n  - concise\n"), "{}", rewritten);
     store.write_markdown_atomic(&file, &rewritten).unwrap();
-    assert_eq!(items(), before);
+    assert_eq!(whole(), whole_before);
     assert_eq!(http::find_review(store, "B0LISTS002").status, 200);
 
     // A new value for one product replaces the whole list and keeps the other product's value.
@@ -1069,6 +1075,55 @@ fn lists_that_an_editor_rewrote_are_read_and_kept() {
     for (n, votes) in [(0, 3), (1, 8)] {
         assert_eq!((&after[n]["rating"], &after[n]["tone"]), (&before[n]["rating"], &before[n]["tone"]));
         assert_eq!(after[n]["helpfulVotes"], votes);
+    }
+}
+
+#[test]
+fn a_sync_keeps_words_in_a_note_that_was_edited() {
+    let t = TempDir::new("edited");
+    let store = store_with(t.path(), json!({}));
+    // Products whose number is only in the link.
+    let products = || {
+        let (mut a, mut b) = (widget("B0EDITED01"), widget("B0EDITED02"));
+        (a["name"], b["name"]) = (json!("Lamp"), json!("Bulb"));
+        json!([a, b])
+    };
+    sync(&store, order("9-4", products()));
+    let file = store.find_order_file("9-4").unwrap();
+    let text = store::read_text(&file).unwrap();
+    let text = notes::update_review_block(&text, "B0EDITED01", "First", "Words one.", Some(3.0)).unwrap();
+    let text = notes::update_review_block(&text, "B0EDITED02", "Second", "Words two.\n\nAnd more.", None).unwrap();
+    let text = notes::set_checkbox(&text, "B0EDITED01", true).0;
+    let gone = |line: &str| js::replace_str(js::re(line, "gm"), &text, true, "");
+    let link = gone(r"^\[.*review/create-review.*\n");
+    let both = js::replace_str(js::re(r"^- \[.*\n", "gm"), &link, true, "");
+    for (what, edited, first_is_posted) in [
+        ("nothing", text.clone(), true),
+        ("the link to Amazon", link, true),
+        ("the box to tick", gone(r"^- \[.*\n"), false),
+        ("both", both, false),
+        ("the box, not its words", text.replace("- [x] ", "").replace("- [ ] ", ""), false),
+        ("the heading above the products", gone(r"^## .*Items\n"), true),
+    ] {
+        assert!(what == "nothing" || edited != text, "{}", what);
+        for edited in [edited.clone(), edited.replace('\n', "\r\n")] {
+            // Marking the second product as posted finds it, and changes nothing else.
+            let posted = notes::set_checkbox(&edited, "B0EDITED02", true).0;
+            let items = |note: &str| notes::parse_note(note, "", 0.0, &|_| None).unwrap().order["items"].clone();
+            let mut expected = items(&edited);
+            expected[1]["posted"] = json!(true);
+            assert_eq!(items(&posted), expected, "without {}", what);
+            assert!(!notes::set_checkbox(&posted, "B0EDITED02", true).1, "without {}", what);
+
+            store.write_markdown_atomic(&file, &edited).unwrap();
+            sync(&store, order("9-4", products()));
+            let p = notes::parse_note(&store::read_text(&file).unwrap(), "", 0.0, &|_| None).unwrap().order;
+            let (a, b) = (&p["items"][0], &p["items"][1]);
+            assert_eq!((&a["reviewTitle"], &a["reviewText"]), (&json!("First"), &json!("Words one.")), "without {}", what);
+            assert_eq!((&a["draftRating"], &a["posted"]), (&json!("3"), &json!(first_is_posted)), "without {}", what);
+            let words = b["reviewText"].as_str().unwrap().replace('\r', "");
+            assert_eq!((&b["reviewTitle"], words.as_str()), (&json!("Second"), "Words two.\n\nAnd more."), "without {}", what);
+        }
     }
 }
 

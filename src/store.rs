@@ -714,7 +714,6 @@ impl Store {
 
         let context = self.update_review_context(&items);
         let mut extras = Vec::new();
-        let blocks: Vec<String> = if existing.is_empty() { Vec::new() } else { js::split(js::re(r"\r?\n---\r?\n", ""), &existing) };
         let fm_asins = if existing.is_empty() { Vec::new() } else { notes::parse_array_field(&existing, "asin") };
 
         for item in &items {
@@ -729,7 +728,7 @@ impl Store {
             let mut owner_rating = None;
 
             if !existing.is_empty() {
-                if let Some(block) = blocks.iter().find(|b| b.contains(&asin_s) && b.contains(notes::REVIEW_HEADER)) {
+                if let Some(block) = notes::product_part(&existing, &asin_s).map(|part| &existing[part]) {
                     if let Some(own_raw) = notes::existing_review(block) {
                         owner_rating = notes::written_rating(&own_raw);
                         let own = notes::without_placeholder(&own_raw);

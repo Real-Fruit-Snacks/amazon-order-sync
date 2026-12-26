@@ -721,13 +721,12 @@ fn analyze_order(store: &Store, order_id: &str) -> Resp {
     let asins = notes::parse_array_field(&content, "asin");
     let brands = notes::parse_aligned_array(&content, "brand");
     let prices = notes::parse_aligned_array(&content, "price");
-    let blocks = js::split(js::re(r"\r?\n---\r?\n", ""), &content);
     for (i, asin) in asins.iter().enumerate() {
         let brand = brands.get(i).filter(|b| !b.is_empty()).cloned().unwrap_or_else(|| "Unknown".into());
         let price = prices.get(i).filter(|b| !b.is_empty()).cloned().unwrap_or_else(|| "Unknown".into());
         let mut features = String::new();
         let mut posted = false;
-        if let Some(block) = blocks.iter().find(|b| b.contains(asin.as_str()) && b.contains(notes::REVIEW_HEADER)) {
+        if let Some(block) = notes::product_part(&content, asin).map(|part| &content[part]) {
             let fi = block.find("#### Features");
             let ri = block.find(notes::REVIEW_HEADER);
             if let (Some(fi), Some(ri)) = (fi, ri) {
