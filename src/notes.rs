@@ -705,6 +705,17 @@ pub fn existing_review(block: &str) -> Option<String> {
     Some(js::trim(&block[a..b]).to_string())
 }
 
+/// The title and text of the review that `block` starts with, as the review form gets them.
+/// None while it is empty.
+pub fn review_in_block(block: &str) -> Option<(String, String)> {
+    let title = find(re(r"\*\*Title:\*\*\s*(.+)", ""), block)?;
+    let text = find(re(r"\*\*Review:\*\*\s*([\s\S]*?)(?=\n- \[|\n---|$)", ""), block)?;
+    let title = js::trim(title.group(block, 1).unwrap_or("")).to_string();
+    let text = js::trim(text.group(block, 1).unwrap_or("")).to_string();
+    let written = !title.is_empty() && !text.is_empty() && !text.contains("Write your review for this item below");
+    written.then_some((title, text))
+}
+
 pub fn update_review_block(md: &str, asin: &str, title: &str, text: &str, rating: Option<f64>) -> Option<String> {
     let title = js::replace_str(re(r"\r?\n", "g"), &safe_review_text(title), true, " ");
     let text = safe_review_text(text);

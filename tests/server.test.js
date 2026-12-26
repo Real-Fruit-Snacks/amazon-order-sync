@@ -3008,6 +3008,29 @@ test('v2.2.0: save-review keeps the chosen rating and get-review returns it', as
     assert.equal(bad.status, 400);
 });
 
+test('a review that still counts as unedited is marked until its words change', async () => {
+    const asin = 'B0UNEDIT01';
+    await api('/api/sync', postJson({
+        order_id: '111-5550000-0000002', date: 'Ordered on May 1, 2026', status: 'Delivered',
+        items: [{ asin, name: 'Lamp', brand: 'Acme', current_price: '$5', link: '', features: '- f', image: '' }]
+    }));
+    const item = async () => (await api('/api/orders')).body.orders.flatMap(o => o.items).find(i => i.asin === asin);
+    const save = async text => (await api('/api/save-review', postJson({ asin, title: 'Mine', text, rating: 3 }))).body;
+    assert.equal((await item()).unedited, undefined, 'an empty review is not a draft');
+    // One of the app's own templates.
+    const template = 'Really happy with this purchase. It does exactly what I needed, the quality feels right for daily use, and I have no real complaints so far.';
+    assert.equal((await save(template)).unedited, true);
+    assert.equal((await item()).unedited, true);
+    const refused = await api(`/api/get-review?asin=${asin}`);
+    assert.equal(refused.status, 404);
+    assert.match(refused.body.error, /unedited.*Change at least one word in the dashboard/);
+    assert.equal((await save(template.replace('daily', 'evening'))).unedited, undefined);
+    assert.equal((await item()).unedited, undefined);
+    assert.equal((await api(`/api/get-review?asin=${asin}`)).status, 200);
+    assert.equal((await api('/api/orders')).body.draftProblem, undefined);
+    assert.equal((await api('/api/export.json')).body.orders.some(o => o.items.some(i => 'unedited' in i)), false);
+});
+
 test('review edits stay with the selected order when the same product is bought again', async () => {
     const asin = 'B0DUPE0001';
     const first = '115-9910000-0000011';

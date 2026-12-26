@@ -1095,7 +1095,7 @@ fn an_unedited_draft_never_reaches_the_review_form() {
     let mock = Mock::new(|_, _, _| draft_reply("Quiet fan", "Quiet at night.\n\nThe cord is short."));
     let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 10 }));
     store.gemini_endpoint = patient_endpoint(&mock.url);
-    let untouched = json!({ "error": "This draft has not been edited yet. Rewrite it in your own words, then reload this page." });
+    let untouched = json!({ "error": "This review still counts as unedited, so the form stays empty. Change at least one word in the dashboard, save it, then reload this page." });
 
     sync(&store, order("8-1", json!([widget("B0FILL0001")])));
     assert_eq!(offered(&store, "B0FILL0001"), untouched);
@@ -1150,6 +1150,141 @@ fn drafts_from_an_earlier_version_count_as_unedited_once() {
     write("9-3", "B0EARLIER3", "My own words, after the update.", false);
     store.record_earlier_drafts();
     assert_eq!(offered(&store, "B0EARLIER3")["title"], "T", "only the first start looks back");
+}
+
+fn drafting_store(dir: &Path, mock: &Mock) -> Store {
+    let mut store = store_with(dir, json!({ "geminiApiKey": "fake-key", "geminiDailyLimit": 50 }));
+    store.gemini_endpoint = patient_endpoint(&mock.url);
+    store
+}
+
+#[test]
+fn a_draft_that_cannot_be_recorded_is_not_written() {
+    let _g = global();
+    let t = TempDir::new("norecord");
+    let mock = Mock::new(|n, _, _| draft_reply("T", &format!("Generated {}", n)));
+    let store = drafting_store(t.path(), &mock);
+    let record = t.path().join(".generated-drafts.json");
+    // Nothing can be read from or written to a folder of that name, on any OS.
+    std::fs::create_dir_all(&record).unwrap();
+    let c = log_cursor();
+    sync(&store, order("6-1", json!([widget("B0RECORD01")])));
+    assert!(note_text(&store, "6-1").contains(notes::PLACEHOLDER));
+    assert_eq!(mock.count(), 0, "no request is spent on it");
+    assert!(logs_since(c).iter().any(|l| l.contains("B0RECORD01") && l.contains(".generated-drafts.json")), "and the log says why");
+
+    let before = note_text(&store, "6-1");
+    let reply = http::regenerate(&store, &json!({ "asin": "B0RECORD01", "rating": 4 })).unwrap();
+    assert_eq!(reply.status, 500);
+    assert!(String::from_utf8_lossy(&reply.body).contains(".generated-drafts.json"));
+    assert_eq!(note_text(&store, "6-1"), before);
+
+    // Once it can be written again, the next sync writes the draft.
+    std::fs::remove_dir(&record).unwrap();
+    sync(&store, order("6-1", json!([widget("B0RECORD01")])));
+    assert!(note_text(&store, "6-1").contains("Generated 0"));
+    assert!(offered(&store, "B0RECORD01")["error"].is_string());
+
+    // Another program that lets it be read but not replaced.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&record).unwrap();
+        sync(&store, order("6-2", json!([widget("B0RECORD02")])));
+        assert!(note_text(&store, "6-2").contains(notes::PLACEHOLDER));
+        assert!(store.draft_record().problem.is_some(), "the dashboard can say why");
+        drop(held);
+        sync(&store, order("6-2", json!([widget("B0RECORD02")])));
+        assert!(note_text(&store, "6-2").contains("**Review:** Generated"));
+        assert!(offered(&store, "B0RECORD02")["error"].is_string());
+        assert_eq!(store.draft_record().problem, None);
+    }
+    let left: Vec<_> = std::fs::read_dir(t.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(!left.iter().any(|n| n.contains(".tmp-")), "{:?}", left);
+}
+
+#[test]
+fn without_a_readable_record_no_draft_is_offered() {
+    let t = TempDir::new("badrecord");
+    let mock = Mock::new(|_, _, _| draft_reply("T", "Straight from Gemini."));
+    let store = drafting_store(t.path(), &mock);
+    let record = t.path().join(".generated-drafts.json");
+    sync(&store, order("6-5", json!([widget("B0RECORD05")])));
+    let good = std::fs::read(&record).unwrap();
+    let refused = |why: &str| {
+        let error = offered(&store, "B0RECORD05")["error"].as_str().unwrap_or_default().to_string();
+        assert!(error.contains(".generated-drafts.json") && error.contains(why), "{}: {}", why, error);
+    };
+    for damaged in [&good[..good.len() / 2], b"", b"{}", b"[1]"] {
+        std::fs::write(&record, damaged).unwrap();
+        refused("damaged");
+    }
+    std::fs::remove_file(&record).unwrap();
+    refused("missing");
+    std::fs::create_dir(&record).unwrap();
+    refused("");
+    std::fs::remove_dir(&record).unwrap();
+
+    // The next start makes a new one from the notes, and an edit is an edit again.
+    std::fs::write(&record, &good[..good.len() / 2]).unwrap();
+    store.record_earlier_drafts();
+    assert!(offered(&store, "B0RECORD05")["error"].as_str().unwrap().contains("unedited"));
+    let file = store.find_order_file("6-5").unwrap();
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap().replace("Straight from Gemini.", "Rewritten by me.")).unwrap();
+    assert_eq!(offered(&store, "B0RECORD05")["text"], "Rewritten by me.");
+}
+
+#[test]
+fn a_first_failed_request_does_not_make_own_reviews_unedited() {
+    let t = TempDir::new("firstcall");
+    let mock = Mock::new(|_, _, _| json_reply(400, json!({})));
+    let store = drafting_store(t.path(), &mock);
+    sync(&store_with(t.path(), json!({})), order("6-6", json!([widget("B0RECORD06")])));
+    copy_with_review(&store, &store.find_order_file("6-6").unwrap(), &store.find_order_file("6-6").unwrap(), "B0RECORD06", "By hand.");
+    store.record_earlier_drafts();
+    sync(&store, order("6-7", json!([widget("B0RECORD07")])));
+    assert_eq!(mock.count(), 1);
+    assert_eq!(offered(&store, "B0RECORD06")["text"], "By hand.");
+    store.record_earlier_drafts();
+    assert_eq!(offered(&store, "B0RECORD06")["text"], "By hand.", "nor does the next start");
+}
+
+#[test]
+fn the_first_start_reads_every_note_that_the_form_reads() {
+    let t = TempDir::new("renamed");
+    let store = store_with(t.path(), json!({}));
+    sync(&store, order("6-8", json!([widget("B0RECORD08")])));
+    let file = store.find_order_file("6-8").unwrap();
+    let renamed = t.path().join("Orders/Desk lamp.md");
+    copy_with_review(&store, &file, &renamed, "B0RECORD08", "Written by an earlier version.");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(t.path().join(".gemini-usage.json"), "{\"day\":\"2026-01-01\",\"used\":1}\n").unwrap();
+    store.record_earlier_drafts();
+    assert!(offered(&store, "B0RECORD08")["error"].is_string());
+}
+
+#[test]
+fn a_replaced_template_takes_its_made_up_rating_with_it() {
+    let _g = global();
+    let t = TempDir::new("template");
+    let mock = Mock::new(|_, _, _| draft_reply("T", "From Gemini."));
+    let store = drafting_store(t.path(), &mock);
+    let bare = store_with(t.path(), json!({}));
+    // 3.1.1 made up 4 or 5 stars; a lower rating on a template was chosen by the owner.
+    for (n, stars, asked, kept) in [(0, 5.0, "none yet", false), (1, 4.0, "none yet", false), (2, 2.0, "2 stars", true)] {
+        let (id, asin) = (format!("6-9{}", n), format!("B0TEMPLAT{}", n));
+        sync(&bare, order(&id, json!([widget(&asin)])));
+        let file = store.find_order_file(&id).unwrap();
+        let (title, text) = notes::fallback_review(stars);
+        let note = notes::update_review_block(&std::fs::read_to_string(&file).unwrap(), &asin, &title, &text, Some(stars)).unwrap();
+        std::fs::write(&file, note).unwrap();
+        sync(&store, order(&id, json!([widget(&asin)])));
+        let prompt = mock.calls.lock().unwrap()[n].1.clone();
+        assert!(prompt.contains(&format!("Requested star rating: {}", asked)), "{}", stars);
+        let note = std::fs::read_to_string(&file).unwrap();
+        assert!(note.contains("From Gemini."));
+        assert_eq!(note.contains("**Rating:** "), kept, "{}", note);
+    }
 }
 
 // ---------------------------------------------------------------------------

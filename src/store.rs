@@ -8,7 +8,7 @@ use crate::js::{self, to_str, to_str_or_empty};
 use crate::jsdate;
 use crate::notes::{self, prop, ItemExtra};
 use crate::{elog, log};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -145,6 +145,37 @@ struct ListedAsins {
     asins: HashSet<String>,
 }
 
+/// The app's record of the drafts it wrote, in the notes folder.
+const GENERATED_DRAFTS: &str = ".generated-drafts.json";
+
+struct RecordError {
+    /// Missing or damaged, as opposed to a file that cannot be opened right now.
+    lost: bool,
+    why: String,
+}
+
+fn in_use(what: &str, e: &std::io::Error) -> String {
+    format!("{} in your notes folder cannot be {} ({}). Close any program that has it open.", GENERATED_DRAFTS, what, io_msg(e))
+}
+
+pub struct DraftRecord {
+    keys: IndexSet<String>,
+    pub readable: bool,
+    /// Why the record cannot be read, or why the last draft could not be added to it.
+    pub problem: Option<String>,
+}
+
+impl DraftRecord {
+    /// Whether `text` may still be word for word what the app wrote: a Gemini draft or a
+    /// template. When the record cannot be read, every review may be.
+    pub fn is_unedited(&self, text: &str) -> bool {
+        let Some(key) = notes::draft_key(text) else { return false };
+        !self.readable
+            || self.keys.contains(&key)
+            || notes::FALLBACK_REVIEWS.iter().any(|(_, body)| notes::draft_key(body).as_ref() == Some(&key))
+    }
+}
+
 /// A posted review used as a voice sample: (title, text).
 pub type Exemplar = (String, String);
 
@@ -163,7 +194,8 @@ pub struct Store {
     exemplar_cache: Mutex<Option<(i64, Vec<Exemplar>)>>,
     scan: Mutex<ScanCache>,
     listed_asins: Mutex<HashMap<PathBuf, ListedAsins>>,
-    generated_drafts: Mutex<()>,
+    /// Why the last draft could not be recorded, while that is so.
+    draft_failure: Mutex<Option<String>>,
 }
 
 pub fn notify(msg: &str) {
@@ -198,7 +230,7 @@ impl Store {
             exemplar_cache: Mutex::new(None),
             scan: Mutex::new(ScanCache::default()),
             listed_asins: Mutex::new(HashMap::new()),
-            generated_drafts: Mutex::new(()),
+            draft_failure: Mutex::new(None),
         }
     }
 
@@ -724,19 +756,29 @@ impl Store {
             }
 
             if !is_posted && ai_review.is_empty() && !self.gemini_api_key.is_empty() && generate_drafts {
+                // Up to 3.1.1 the app gave its templates 4 or 5 stars itself. Lower ones are the owner's.
+                if !template_review.is_empty() {
+                    owner_rating = owner_rating.filter(|stars| *stars < 4.0);
+                }
                 let asin_key = to_str_or_empty(prop(item, "asin"));
                 let top: Vec<String> = context
                     .get(&asin_key)
                     .and_then(|v| v.as_array())
                     .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
                     .unwrap_or_default();
-                let draft = self.generate_review(&ReviewItem::from_payload(item), owner_rating, &top, "balanced", None);
-                if js_truthy(Some(&draft.text)) {
-                    let text = to_str(Some(&draft.text));
-                    self.remember_generated_draft(&text);
-                    // The rating is the owner's to give: write only one that was already there.
-                    let rating = owner_rating.map(|r| format!("**Rating:** {}\n", r)).unwrap_or_default();
-                    ai_review = format!("{}**Title:** {}\n**Review:** {}", rating, to_str(Some(&draft.title)), text);
+                let kept = self.prepare_draft_record().and_then(|_| {
+                    let draft = self.generate_review(&ReviewItem::from_payload(item), owner_rating, &top, "balanced", None);
+                    if js_truthy(Some(&draft.text)) {
+                        let text = to_str(Some(&draft.text));
+                        self.remember_generated_draft(&text)?;
+                        // The rating is the owner's to give: write only one that was already there.
+                        let rating = owner_rating.map(|r| format!("**Rating:** {}\n", r)).unwrap_or_default();
+                        ai_review = format!("{}**Title:** {}\n**Review:** {}", rating, to_str(Some(&draft.title)), text);
+                    }
+                    Ok(())
+                });
+                if let Err(why) = kept {
+                    elog!("No review draft for {}; the next sync tries again. {}", asin_key, why);
                 }
             }
             if ai_review.is_empty() && !template_review.is_empty() {
@@ -803,53 +845,98 @@ impl Store {
     // ------------------------------------------------------------------
 
     fn generated_drafts_file(&self) -> PathBuf {
-        self.notes_path.join(".generated-drafts.json")
+        self.notes_path.join(GENERATED_DRAFTS)
     }
 
-    fn load_generated_drafts(&self) -> Vec<String> {
-        let saved = read_text(&self.generated_drafts_file()).ok().and_then(|t| js::json_parse(&t));
-        let keys = saved.as_ref().and_then(|v| v.as_array());
-        keys.map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect()).unwrap_or_default()
-    }
-
-    fn save_generated_drafts(&self, keys: &[String]) {
-        let body = js::stringify(&json!(keys)) + "\n";
-        if let Err(e) = write_atomic(&self.generated_drafts_file(), body.as_bytes(), false) {
-            elog!("Failed to record a generated draft: {}", io_msg(&e));
+    fn load_generated_drafts(&self) -> Result<IndexSet<String>, RecordError> {
+        let lost = |how: &str| RecordError {
+            lost: true,
+            why: format!("{} in your notes folder is {}. Restart the app to make a new one.", GENERATED_DRAFTS, how),
+        };
+        match read_text(&self.generated_drafts_file()) {
+            Ok(text) => js::json_parse(&text)
+                .and_then(|v| v.as_array()?.iter().map(|key| key.as_str().map(String::from)).collect())
+                .ok_or_else(|| lost("damaged")),
+            // The app makes the record before it asks for its first draft.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !gemini::usage_path(&self.notes_path).exists() => Ok(IndexSet::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(lost("missing")),
+            Err(e) => Err(RecordError { lost: false, why: in_use("read", &e) }),
         }
     }
 
-    pub fn remember_generated_draft(&self, text: &str) {
-        let Some(key) = notes::draft_key(text) else { return };
-        let _lock = self.generated_drafts.lock().unwrap();
-        let mut keys = self.load_generated_drafts();
-        if !keys.contains(&key) {
-            keys.push(key);
-            self.save_generated_drafts(&keys);
+    /// What the app knows of the drafts it wrote, read once for a whole answer.
+    pub fn draft_record(&self) -> DraftRecord {
+        let failure = self.draft_failure.lock().unwrap();
+        match self.load_generated_drafts() {
+            Ok(keys) => DraftRecord {
+                keys,
+                readable: true,
+                problem: failure
+                    .as_ref()
+                    .map(|why| format!("The last review draft was left out, because the app could not record it. {}", why)),
+            },
+            Err(e) => DraftRecord {
+                keys: IndexSet::new(),
+                readable: false,
+                problem: Some(format!("The app cannot tell which reviews you have edited, so it offers none to Amazon's form. {}", e.why)),
+            },
         }
     }
 
-    /// Whether `text` is still word for word what the app wrote: a Gemini draft or a template.
-    pub fn is_unedited_draft(&self, text: &str) -> bool {
-        let Some(key) = notes::draft_key(text) else { return false };
-        notes::FALLBACK_REVIEWS.iter().any(|(_, body)| notes::draft_key(body).as_ref() == Some(&key))
-            || self.load_generated_drafts().contains(&key)
+    /// Make sure that a draft can be recorded, before a request is spent on one.
+    pub fn prepare_draft_record(&self) -> Result<(), String> {
+        self.update_draft_record(None)
+    }
+
+    /// Record a draft before it goes into a note. When this fails the draft must not be
+    /// written: later it would pass for the owner's own words.
+    pub fn remember_generated_draft(&self, text: &str) -> Result<(), String> {
+        self.update_draft_record(notes::draft_key(text))
+    }
+
+    fn update_draft_record(&self, key: Option<String>) -> Result<(), String> {
+        let mut failure = self.draft_failure.lock().unwrap();
+        let update = || {
+            let (mut keys, mut save) = match self.load_generated_drafts() {
+                Ok(keys) => (keys, !self.generated_drafts_file().exists()),
+                Err(e) if e.lost => (self.unposted_reviews()?, true),
+                Err(e) => return Err(e.why),
+            };
+            save |= key.is_some_and(|key| keys.insert(key));
+            if save {
+                let body = js::stringify(&json!(keys.iter().collect::<Vec<_>>())) + "\n";
+                write_atomic(&self.generated_drafts_file(), body.as_bytes(), true).map_err(|e| in_use("written", &e))?;
+            }
+            Ok(())
+        };
+        let result = update();
+        *failure = result.clone().err();
+        result
+    }
+
+    /// Every review that is not posted yet, from the same notes that the review form reads.
+    fn unposted_reviews(&self) -> Result<IndexSet<String>, String> {
+        let mut keys = IndexSet::new();
+        for file in self.walk_orders().into_iter().filter(|f| f.to_string_lossy().ends_with(".md")) {
+            let content = read_text(&file).map_err(|e| format!("{} cannot be read ({}).", file_name_str(&file), io_msg(&e)))?;
+            for block in content.split(notes::REVIEW_HEADER).skip(1).filter(|block| !notes::is_posted_block(block)) {
+                keys.extend(notes::review_in_block(block).and_then(|(_, text)| notes::draft_key(&text)));
+            }
+        }
+        Ok(keys)
     }
 
     /// Earlier versions did not record what they generated. The first time this one opens notes
-    /// that have had Gemini drafts, count every draft that is not posted yet as unedited.
+    /// that have had Gemini drafts, or when the record was lost, it cannot tell which reviews
+    /// the owner has changed, so all that are not posted yet count as unedited.
     pub fn record_earlier_drafts(&self) {
-        let _lock = self.generated_drafts.lock().unwrap();
-        if self.generated_drafts_file().exists() || !gemini::usage_path(&self.notes_path).exists() {
+        if !self.load_generated_drafts().is_err_and(|e| e.lost) {
             return;
         }
-        let mut keys = Vec::new();
-        for order in self.scan_notes() {
-            for item in order["items"].as_array().into_iter().flatten().filter(|i| i["posted"] == json!(false)) {
-                keys.extend(item["reviewText"].as_str().and_then(notes::draft_key));
-            }
+        match self.update_draft_record(None) {
+            Ok(()) => log!("Reviews that are not posted yet count as unedited until you change a word in them."),
+            Err(why) => elog!("Failed to record the drafts so far. {}", why),
         }
-        self.save_generated_drafts(&keys);
     }
 
     // ------------------------------------------------------------------

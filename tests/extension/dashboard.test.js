@@ -32,7 +32,8 @@ const draft = (asin, more = {}) => ({
 });
 
 // Open the Reviews tab on one order holding `items`. `sent` collects the POST requests.
-async function reviews(items) {
+// `saved` is the answer to a save and `more` goes into the answer that lists the orders.
+async function reviews(items, { saved = {}, failure = '', more = {} } = {}) {
     const order = { orderId: '111-0000000-0000001', date: 'August 1, 2026', total: '$5', status: 'Delivered', shipTo: 'T', path: 'x.md', modified: 1, items };
     const sent = [];
     const errors = [];
@@ -42,7 +43,9 @@ async function reviews(items) {
     window.fetch = async (path, options = {}) => {
         const body = options.body ? JSON.parse(options.body) : null;
         if (body) sent.push({ path, ...body });
-        const json = path.startsWith('/api/orders') ? { version: '0', generatedAt: 0, orders: [order], priceDrops: [], missingReviews: [] }
+        if (failure && body) return { ok: false, status: 500, json: async () => ({ error: failure }) };
+        const json = path.startsWith('/api/orders') ? { version: '0', generatedAt: 0, orders: [order], priceDrops: [], missingReviews: [], ...more }
+            : path === '/api/save-review' ? { ok: true, item_name: '', ...saved }
             : path === '/api/regenerate-review' ? { ok: true, title: 'New title', text: 'New words.', rating: body.rating, tone: 'balanced', fallback: false }
                 : { ok: true, lines: [], next: 0 };
         return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(json)) };
@@ -96,6 +99,35 @@ test('a rating in the note is shown and kept', { skip: SKIP }, async () => {
     assert.deepEqual([lit(card), checked(card)], [2, 1]);
     await press(card, 'Save draft');
     assert.equal(sent[0].rating, 2);
+});
+
+// The line that says why Amazon's form stays empty, or '' when it is not shown.
+const unedited = card => { const note = card.querySelector('.unedited'); return note.hidden ? '' : note.textContent; };
+
+test('an unedited draft says why it does not reach Amazon, until it is edited', { skip: SKIP }, async () => {
+    const { cards: [app, own] } = await reviews([draft('B0FAKE0001', { unedited: true }), draft('B0FAKE0002')]);
+    assert.match(unedited(app), /leaves Amazon’s form empty.*Change at least one word/);
+    assert.equal(unedited(own), '');
+    app.querySelector('.review-input').value = 'My words.';
+    await press(app, 'Save draft');
+    assert.equal(unedited(app), '');
+    own.querySelectorAll('.star')[2].click();
+    await press(own, 'Regenerate');
+    assert.match(unedited(own), /Change at least one word/, 'a new draft is unedited');
+});
+
+test('saving a draft unchanged does not clear the line', { skip: SKIP }, async () => {
+    const { cards: [card] } = await reviews([draft('B0FAKE0001', { unedited: true })], { saved: { unedited: true } });
+    await press(card, 'Save draft');
+    assert.match(unedited(card), /Change at least one word/);
+});
+
+test('a problem with the record of drafts is shown, and so is a refused draft', { skip: SKIP }, async () => {
+    const { panel, cards: [card] } = await reviews([draft('B0FAKE0001', { draftRating: '3' })],
+        { failure: 'No draft was written. The record is in use.', more: { draftProblem: 'The app cannot tell which reviews you have edited.' } });
+    assert.match(panel.querySelector('.missing-notice').textContent, /cannot tell which reviews/);
+    await press(card, 'Regenerate');
+    assert.match(card.querySelector('.studio-status').textContent, /No draft was written\. The record is in use\./);
 });
 
 test('a bulk regenerate never makes up a rating', { skip: SKIP }, async () => {

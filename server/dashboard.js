@@ -553,7 +553,7 @@ async function regenerateReview(key, rating, tone) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
   return res.json();
 }
 
@@ -1238,6 +1238,9 @@ function renderReview(root) {
       missing.length + (missing.length === 1 ? ' posted review was' : ' posted reviews were') + ' missing on Amazon. Your saved text is still available in the order notes.'));
   }
 
+  // The app's record of its drafts cannot be read or written.
+  if (state.data.draftProblem) root.appendChild(el('div', 'missing-notice', state.data.draftProblem));
+
   const rows = [];
   // v1.8.8 (§26.2): beyond-cutoff items are hidden by default. hiddenOlder
   // counts the older items that match the search filter — it feeds the
@@ -1636,6 +1639,13 @@ function renderReviewCard(order, item, bulkSlot, index) {
     }
   };
 
+  // Why the extension will not use this review yet.
+  const unedited = el('p', 'hint unedited', 'The extension leaves Amazon’s form empty for this review, because it still counts as unedited. ' +
+    'So does a review you finished before the app kept track of edits. Change at least one word and save.');
+  const showUnedited = on => { item.unedited = on; unedited.hidden = !on; };
+  showUnedited(item.unedited === true);
+  studio.appendChild(unedited);
+
   const actions = el('div', 'actions');
 
   // SAVE DRAFT — persist the current input values to the order note.
@@ -1664,6 +1674,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
       item.draftRating = rating ? String(rating) : '';
       item.reviewText = textInput.value;
       item.hasDraft = textInput.value.trim().length > 0;
+      showUnedited(data.unedited === true);
       delete state.edits[key]; // v1.7.2 (§20.6): saved — drop the edit
       setStatus('ok', 'Saved' + (data && data.item_name ? ' — ' + data.item_name : ''));
     } catch (e) {
@@ -1706,6 +1717,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
       item.reviewText = textInput.value;
       item.hasDraft = textInput.value.trim().length > 0;
       item.rating = rating;
+      showUnedited(true);
       delete state.edits[key]; // v1.7.2 (§20.6): regenerated — drop the edit
       if (data.fallback) {
         setStatus('warn', 'Fallback draft — Gemini unavailable', true);

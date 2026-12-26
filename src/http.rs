@@ -454,7 +454,12 @@ fn route(app: &App, req: &mut Req) -> Resp {
                     js::find(js::re(r"^###\s+(.+)$", "m"), block).map(|m| js::trim(m.group(block, 1).unwrap_or("")).to_string())
                 })
                 .unwrap_or_default();
-            Ok(Resp::json(200, &json!({ "ok": true, "item_name": name })))
+            let mut saved = json!({ "ok": true, "item_name": name });
+            let record = store.draft_record();
+            if record.readable && record.is_unedited(text) {
+                saved["unedited"] = json!(true);
+            }
+            Ok(Resp::json(200, &saved))
         }),
         ("POST", "/api/regenerate-review") => with_json(req, MAX_BODY_BYTES, |payload| regenerate(store, &payload)),
         ("GET", "/api/export.csv") => {
@@ -759,6 +764,7 @@ fn analyze_order(store: &Store, order_id: &str) -> Resp {
 
 /// The draft the extension fills Amazon's form with. One that nobody has edited is not offered.
 pub fn find_review(store: &Store, asin: &str) -> Resp {
+    let record = store.draft_record();
     let mut unedited = false;
     for file in store.notes_with_asin(asin) {
         let Ok(content) = store::read_text(&file) else {
@@ -774,25 +780,25 @@ pub fn find_review(store: &Store, asin: &str) -> Resp {
             continue;
         }
         let block = blocks[index + 1];
-        let t = js::find(js::re(r"\*\*Title:\*\*\s*(.+)", ""), block);
-        let r = js::find(js::re(r"\*\*Review:\*\*\s*([\s\S]*?)(?=\n- \[|\n---|$)", ""), block);
-        if let (Some(t), Some(r)) = (t, r) {
-            let title = js::trim(t.group(block, 1).unwrap_or("")).to_string();
-            let text = js::trim(r.group(block, 1).unwrap_or("")).to_string();
-            if !title.is_empty() && !text.is_empty() && !text.contains("Write your review for this item below") {
-                if store.is_unedited_draft(&text) {
-                    unedited = true;
-                    continue;
-                }
-                let rating = js::find(js::re(r"\*\*Rating:\*\*[ \t]*([1-5])(?!\d)", ""), block)
-                    .map(|m| json!(m.group(block, 1).unwrap_or("0").parse::<i64>().unwrap_or(0)))
-                    .unwrap_or(json!(""));
-                return Resp::json(200, &json!({ "title": title, "text": text, "rating": rating }));
+        if let Some((title, text)) = notes::review_in_block(block) {
+            if record.is_unedited(&text) {
+                unedited = true;
+                continue;
             }
+            let rating = js::find(js::re(r"\*\*Rating:\*\*[ \t]*([1-5])(?!\d)", ""), block)
+                .map(|m| json!(m.group(block, 1).unwrap_or("0").parse::<i64>().unwrap_or(0)))
+                .unwrap_or(json!(""));
+            return Resp::json(200, &json!({ "title": title, "text": text, "rating": rating }));
         }
     }
     if unedited {
-        return err(404, "This draft has not been edited yet. Rewrite it in your own words, then reload this page.");
+        return match record.problem.filter(|_| !record.readable) {
+            Some(why) => err(404, &why),
+            None => err(
+                404,
+                "This review still counts as unedited, so the form stays empty. Change at least one word in the dashboard, save it, then reload this page.",
+            ),
+        };
     }
     err(404, "Review not found or not generated yet")
 }
@@ -872,11 +878,16 @@ pub fn regenerate(store: &Store, payload: &Value) -> Result<Resp, String> {
             let seed = notes::seed_from_string(&format!("{}:{}:{}", safe, now_ms(), js::num_to_string(r)));
             let item =
                 ReviewItem { name: Some(json!(name)), brand: Some(json!(brand)), features: Some(json!(features)), asin: Some(json!(safe)) };
+            if let Err(why) = store.prepare_draft_record() {
+                return Ok(err(500, &format!("No draft was written. {}", why)));
+            }
             let draft = gemini::generate_review(&cfg, &item, Some(rating_v), &top, &tone, Some(seed), &|| store.style_exemplars_for());
             title = draft.title.clone();
             text = draft.text.clone();
             if !draft.fallback && js_truthy(Some(&draft.text)) {
-                store.remember_generated_draft(&to_str(Some(&text)));
+                if let Err(why) = store.remember_generated_draft(&to_str(Some(&text))) {
+                    return Ok(err(500, &format!("The new draft was not kept. {}", why)));
+                }
                 fallback = false;
             }
         }
@@ -998,7 +1009,7 @@ fn orders_route(app: &App) -> Resp {
     let mut price_drops: Vec<Value> = Vec::new();
     let mut missing_reviews: Vec<Value> = Vec::new();
     let mut generated_at = 0i64;
-    let orders = store.scan_notes_mut(|orders| {
+    let mut orders = store.scan_notes_mut(|orders| {
         for o in orders.iter() {
             let m = js::to_number(o.get("modified"));
             let m = if m.is_nan() { 0.0 } else { m };
@@ -1084,6 +1095,14 @@ fn orders_route(app: &App) -> Resp {
             }
         }
     });
+    let record = store.draft_record();
+    if record.readable {
+        for it in orders.iter_mut().filter_map(|o| o["items"].as_array_mut()).flatten() {
+            if it["posted"] == json!(false) && it["reviewText"].as_str().is_some_and(|text| record.is_unedited(text)) {
+                it["unedited"] = json!(true);
+            }
+        }
+    }
     let usage = gemini::load_usage(&store.notes_path);
     price_drops.truncate(10);
     let mut out = Map::new();
@@ -1100,6 +1119,9 @@ fn orders_route(app: &App) -> Resp {
     out.insert("headless".into(), headless.meta());
     out.insert("priceDrops".into(), Value::Array(price_drops));
     out.insert("missingReviews".into(), Value::Array(missing_reviews));
+    if let Some(why) = record.problem {
+        out.insert("draftProblem".into(), json!(why));
+    }
     out.insert("orders".into(), Value::Array(orders));
     Resp::json(200, &Value::Object(out))
 }

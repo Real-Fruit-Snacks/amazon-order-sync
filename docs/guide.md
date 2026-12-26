@@ -339,7 +339,10 @@ The app keeps a fingerprint of each draft it writes in
 `<notesPath>/.generated-drafts.json` and compares the letters and digits. The
 first time this version opens notes that already hold Gemini drafts, it cannot
 tell which of them you have edited, so it counts every draft that is not posted
-as unedited. Change a word in the ones you have finished.
+as unedited. The dashboard says so on each one. Change a word in the ones you
+have finished and save them. The same happens when the file is lost or damaged.
+While it cannot be read, the extension fills in nothing, and a new draft that
+cannot be recorded is not written; the dashboard shows the reason.
 
 ## Windows tray menu
 

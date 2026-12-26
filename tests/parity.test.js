@@ -66,11 +66,12 @@ const HOOKS = [
 
 // Where the app differs from v2.3.0 on purpose, the reference is changed the same way, so that
 // everything around the difference is still compared exactly. The app leaves the star rating to
-// the owner: v2.3.0 made one up from the product number when the note held none.
+// the owner: v2.3.0 made one up from the product number when the note held none. It gave 4 or 5
+// stars, so the app does not take those from a template either.
 const DIFFERENCES = [
     [
         "                const autoRating = defaultRatingForAsin(item.asin);",
-        "                const autoRating = Number((/\\*\\*Rating:\\*\\*[ \\t]*([1-5])(?!\\d)/.exec(templateReviewContent) || [])[1]) || null;"
+        "                const autoRating = Number((/\\*\\*Rating:\\*\\*[ \\t]*([1-3])(?!\\d)/.exec(templateReviewContent) || [])[1]) || null;"
     ],
     [
         "aiReviewContent = `**Rating:** ${autoRating}\\n**Title:**",
@@ -277,6 +278,8 @@ async function startServer(kind, { config = {}, env = {} } = {}) {
             const text = await res.text();
             let json;
             try { json = JSON.parse(text); } catch { json = undefined; }
+            // The app marks reviews that still count as unedited. v2.3.0 has no such mark.
+            if (kind === 'rust') for (const i of (json?.orders ?? []).flatMap((o) => o.items)) delete i.unedited;
             const keep = ['content-type', 'content-disposition', 'cache-control', 'access-control-allow-origin',
                 'access-control-allow-methods', 'access-control-allow-headers', 'vary'];
             const hdrs = {};
