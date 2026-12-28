@@ -15,12 +15,14 @@ Looking up notes is faster, and a sync keeps more of what you type or change in 
 - A product that an order no longer lists stays in the note, below the others. Delete its part of the note when you do not want it, and its values in the properties go too.
 - A sign of your own in the checkbox, such as `[-]` or `[/]`, stays until the review is posted.
 - The dashboard says why a review could not be saved or marked as posted.
-- Stars, votes, tone, brand and price are kept however an editor writes a note's lists. Names keep their apostrophes, as in Levi's. Ratings typed as `4/5` or `★★★★` count, also below the words.
+- Stars, votes, tone, brand and price are kept however an editor writes a note's lists. Names keep their apostrophes, as in Levi's. Ratings typed as `4/5` or `★★★★` count, also below the words. One that the app cannot read, such as `8/10`, stays as you typed it.
 - Lists, checkboxes, headings and `---` lines in a review no longer cut it off.
 - A draft counts as edited wherever you change a word in it.
-- Saves made in the dashboard at the same moment no longer undo each other. When an editor or a sync program changes, moves, deletes or replaces a note while the app is about to write to it, the app starts again with what is there. On Windows no other program gets in between. On Linux, what a program writes into the same file in that very moment can still be lost.
+- Saves made in the dashboard at the same moment no longer undo each other. When an editor or a sync program changes, moves, deletes or replaces a note while the app is about to write to it, the app starts again with what is there. On Windows no other program gets in between. On Linux, or when a hard link gives the note's file a second name, what a program writes into the note in that very moment can still be lost.
 - If the app or the computer stops in the middle of a write, all of the note is also in a file beside it that ends in `(copy).txt`.
-- A note that is marked as read-only is left alone on Linux too.
+- A sync that brings nothing new for a note no longer writes it again. Only its time changes, so that the dashboard can say when the last sync was.
+- A note that is marked as read-only is left alone on Linux too, and the message says what to do.
+- On Windows the dashboard is ready two seconds sooner after the app starts.
 - **Regenerate** leaves a review alone that you changed or marked as posted while the draft was being written.
 - A name, status or address that Amazon breaks into several lines goes on one line. Features that read like a review link or a checkbox no longer break the note.
 - Drafts that you posted without changing a word are no longer used as samples of your own voice.
