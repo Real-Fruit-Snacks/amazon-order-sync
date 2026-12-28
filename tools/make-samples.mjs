@@ -114,7 +114,8 @@ try {
         const cached = await fs.readFile(path.join(notes, 'Orders', 'assets', name));
         if (!cached.equals(bytes)) throw new Error(`Unexpected cached image: ${name}`);
     }
-    const written = (await walk(notes)).map((f) => path.relative(notes, f).split(path.sep).join('/'));
+    // The notes and their pictures. The app's own records start with a dot.
+    const written = (await walk(notes)).map((f) => path.relative(notes, f).split(path.sep).join('/')).filter((f) => !f.startsWith('.'));
     for (const rel of written.filter((f) => f.endsWith('.md'))) {
         await fs.mkdir(path.dirname(path.join(OUT, rel)), { recursive: true });
         await fs.copyFile(path.join(notes, rel), path.join(OUT, rel));

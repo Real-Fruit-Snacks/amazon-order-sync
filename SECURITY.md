@@ -2,9 +2,13 @@
 
 ## Reporting a problem
 
-Use [private vulnerability reporting](https://github.com/Real-Fruit-Snacks/amazon-order-sync/security/advisories/new) for a security problem. Include the version, operating system, browser and steps using fictional orders. Leave out your configuration, signed-in profile, order numbers, screenshots with personal details and API keys.
+Keep sensitive details private. Leave identifying information, logs and attachments out of public issues and pull requests.
 
-I aim to reply within a week. Only the latest release is supported.
+Open the affected repository’s **Security** tab and choose [**Report a vulnerability**](https://github.com/Real-Fruit-Snacks/amazon-order-sync/security/advisories/new) if it’s available. Otherwise, [request a private contact](https://github.com/Real-Fruit-Snacks/.github/issues/new?template=contact.yml). That request is public, so leave out the details.
+
+Once you have a private channel, include the version, operating system, browser and steps using fictional orders. Leave out your configuration, signed-in profile, order numbers, screenshots with personal details and API keys.
+
+Expect an acknowledgement within seven days. Once the issue is confirmed, the maintainer will explain the planned fix or mitigation. Only the latest release is supported.
 
 ## Data handling
 

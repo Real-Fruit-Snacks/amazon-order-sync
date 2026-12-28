@@ -15,7 +15,7 @@ The tests of the program use only Node.js built-ins, so there are no npm package
 
 ## Toolchains
 
-These are not in the kit. Each link is the official installer, which runs without a network once downloaded.
+These are not in the kit. Each link is the official download, which needs no network after that.
 
 | Toolchain | Version | Needed for | Download |
 |---|---|---|---|

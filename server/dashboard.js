@@ -475,14 +475,20 @@ async function load() {
   }
 }
 
-// Raw variant (no refresh) so bulk actions can loop and refresh once.
-async function markPostedRaw(key, posted) {
-  const res = await fetch('/api/mark-posted', {
+// Send a change to a note. When the server refuses it, the error says why.
+async function changeNote(path, body) {
+  const res = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...JSON.parse(key), posted })
-  });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+    body: JSON.stringify(body)
+  }).catch(() => { throw new Error('the app does not answer; check that it is running and try again'); });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
+  return res.json();
+}
+
+// Raw variant (no refresh) so bulk actions can loop and refresh once.
+async function markPostedRaw(key, posted) {
+  await changeNote('/api/mark-posted', { ...JSON.parse(key), posted });
 }
 
 async function markPosted(key, posted) {
@@ -491,7 +497,7 @@ async function markPosted(key, posted) {
     delete state.edits[key];
     await load();
   } catch (e) {
-    showError('Could not update the note. Check the connection to the app and try again.');
+    showError('Could not update the note (' + e.message + ')');
   }
 }
 
@@ -533,13 +539,7 @@ function missingBadge(item) {
 
 // Review Studio: persist an edited draft. Throws on non-2xx.
 async function saveReview(key, title, text, rating) {
-  const res = await fetch('/api/save-review', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...JSON.parse(key), title, text, rating })
-  });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
+  return changeNote('/api/save-review', { ...JSON.parse(key), title, text, rating });
 }
 
 // Review Studio: regenerate a draft via Gemini at the chosen rating and
@@ -548,13 +548,7 @@ async function saveReview(key, title, text, rating) {
 async function regenerateReview(key, rating, tone) {
   const body = { ...JSON.parse(key), rating };
   if (tone && tone !== 'balanced') body.tone = tone;
-  const res = await fetch('/api/regenerate-review', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
-  return res.json();
+  return changeNote('/api/regenerate-review', body);
 }
 
 function clampRating(value) {
@@ -1574,9 +1568,11 @@ function renderReviewCard(order, item, bulkSlot, index) {
   const textInput = el('textarea', 'review-input');
   textInput.id = bodyLabel.htmlFor;
   textInput.value = edit ? edit.text : (item.reviewText || '');
-  textInput.placeholder = item.hasDraft
-    ? ''
-    : 'What worked well? What could be better?';
+  textInput.placeholder = item.unclear
+    ? 'The note does not say clearly where this review begins and ends. Put the heading and the link to Amazon back in the note.'
+    : item.hasDraft
+      ? ''
+      : 'What worked well? What could be better?';
   textInput.rows = 3;
   studio.appendChild(textInput);
 
@@ -1743,7 +1739,7 @@ function renderReviewCard(order, item, bulkSlot, index) {
 
   if (item.asin) {
     const reviewLink = el('a', 'btn', 'Leave review on Amazon');
-    reviewLink.href = 'https://www.amazon.com/review/create-review?asin=' +
+    reviewLink.href = 'https://www.' + (state.data.marketplace || 'amazon.com') + '/review/create-review?asin=' +
       encodeURIComponent(item.asin);
     reviewLink.target = '_blank';
     reviewLink.rel = 'noopener noreferrer';

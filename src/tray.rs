@@ -4,7 +4,7 @@
 //! (an older install), the tray drives that server over HTTP instead.
 
 use crate::config;
-use crate::daemon::{self, Running};
+use crate::daemon::{self, Running, StartError};
 use crate::js;
 use crate::logbuf;
 use serde_json::{json, Value};
@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "AmazonOrderSync";
-const REVIEWS_URL: &str = "https://www.amazon.com/review/review-your-purchases/";
+const REVIEWS_PATH: &str = "review/review-your-purchases/";
 const APP_ICON_ID: usize = 1; // Same icon group Explorer uses (tray/app.rc).
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -105,6 +105,7 @@ struct Settings {
     port: u16,
     notes_path: PathBuf,
     notifications: bool,
+    marketplace: &'static str,
 }
 
 fn default_notes() -> PathBuf {
@@ -113,7 +114,8 @@ fn default_notes() -> PathBuf {
 
 fn load_settings() -> Settings {
     let path = config::config_path_from_env();
-    let mut s = Settings { port: config::DEFAULT_PORT, notes_path: default_notes(), notifications: true };
+    let mut s =
+        Settings { port: config::DEFAULT_PORT, notes_path: default_notes(), notifications: true, marketplace: config::MARKETPLACES[0] };
     let Ok(bytes) = std::fs::read(&path) else { return s };
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -123,6 +125,7 @@ fn load_settings() -> Settings {
             if let Some(p) = js::json_is_int(v.get("port")).filter(|p| *p > 0 && *p < 65536) {
                 s.port = p as u16;
             }
+            s.marketplace = config::marketplace(v.get("marketplace")).unwrap_or(s.marketplace);
             if let Some(Value::String(n)) = v.get("notesPath") {
                 if !n.trim().is_empty() {
                     s.notes_path = config::expand_home(n);
@@ -161,9 +164,9 @@ fn ensure_default_config(notes: &Path) {
 // The server: in-process, or an adopted one on the same port
 // ---------------------------------------------------------------------------
 
-struct Health {
-    version: String,
-    pid: i64,
+pub struct Health {
+    pub version: String,
+    pub pid: i64,
     browser_found: bool,
     headless_running: bool,
 }
@@ -413,7 +416,8 @@ fn safe(what: &str, ok: bool) {
 }
 
 fn open_reviews() {
-    safe("open the browser", shell_open(REVIEWS_URL, None));
+    let marketplace = with_tray(|t| t.settings.marketplace).unwrap_or(config::MARKETPLACES[0]);
+    safe("open the browser", shell_open(&format!("https://www.{}/{}", marketplace, REVIEWS_PATH), None));
 }
 
 fn open_dashboard(view: &str) {
@@ -554,6 +558,19 @@ fn setup_login() {
 // Server lifecycle
 // ---------------------------------------------------------------------------
 
+pub enum Server<T> {
+    Here(T),
+    /// Another process has it.
+    There(Health),
+}
+
+/// Start the server, and look for one that is running only when that fails: Windows takes two seconds
+/// to say that nobody answers on a port. By then, what was in the way can have ended, such as the
+/// old version after an update. So it is started once more.
+pub fn start_or_find<T>(port: u16, start: impl Fn() -> Result<T, StartError>) -> Result<Server<T>, StartError> {
+    start().map(Server::Here).or_else(|_| health(port).map_or_else(|| start().map(Server::Here), |h| Ok(Server::There(h))))
+}
+
 fn start_server(initial: bool) {
     if STARTING.swap(true, Ordering::SeqCst) {
         return;
@@ -568,37 +585,36 @@ fn start_server(initial: bool) {
         let settings = load_settings();
         let p = settings.port;
         with_tray(|t| t.settings = settings);
-        let (ok, message) = if let Some(h) = health(p) {
-            with_tray(|t| {
-                t.adopted = true;
-                t.running = None;
-            });
-            tlog(&format!("Adopted an already-running server on port {} (v{} pid {})", p, h.version, h.pid));
-            (true, String::new())
-        } else {
-            let on_shutdown: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
-                // POST /api/shutdown on the in-process server: stop serving.
-                let r = with_tray(|t| t.running.take()).flatten();
-                if let Some(r) = r {
-                    r.stop();
-                }
-                send_ui(UiMsg::SyncEnabled(false));
-                send_ui(UiMsg::Status("Server stopped".into(), "Amazon Order Sync — server stopped".into()));
-            });
-            match daemon::start(on_shutdown) {
-                Ok(r) => {
-                    with_tray(|t| {
-                        t.adopted = false;
-                        t.running = Some(r);
-                    });
-                    tlog(&format!("server started v{} pid {}", crate::http::VERSION, std::process::id()));
-                    (true, String::new())
-                }
-                Err(e) => {
-                    let m = e.to_string();
-                    tlog(&m);
-                    (false, m)
-                }
+        let on_shutdown: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+            // POST /api/shutdown on the in-process server: stop serving.
+            let r = with_tray(|t| t.running.take()).flatten();
+            if let Some(r) = r {
+                r.stop();
+            }
+            send_ui(UiMsg::SyncEnabled(false));
+            send_ui(UiMsg::Status("Server stopped".into(), "Amazon Order Sync — server stopped".into()));
+        });
+        let (ok, message) = match start_or_find(p, || daemon::start(Arc::clone(&on_shutdown))) {
+            Ok(Server::There(h)) => {
+                with_tray(|t| {
+                    t.adopted = true;
+                    t.running = None;
+                });
+                tlog(&format!("Adopted an already-running server on port {} (v{} pid {})", p, h.version, h.pid));
+                (true, String::new())
+            }
+            Ok(Server::Here(r)) => {
+                with_tray(|t| {
+                    t.adopted = false;
+                    t.running = Some(r);
+                });
+                tlog(&format!("server started v{} pid {}", crate::http::VERSION, std::process::id()));
+                (true, String::new())
+            }
+            Err(e) => {
+                let m = e.to_string();
+                tlog(&m);
+                (false, m)
             }
         };
         STARTING.store(false, Ordering::SeqCst);

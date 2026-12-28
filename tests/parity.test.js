@@ -67,8 +67,26 @@ const HOOKS = [
 // Where the app differs from v2.3.0 on purpose, the reference is changed the same way, so that
 // everything around the difference is still compared exactly. The app leaves the star rating to
 // the owner: v2.3.0 made one up from the product number when the note held none. It gave 4 or 5
-// stars, so the app does not take those from a template either.
+// stars, so the app does not take those from a template either. The app also keeps the parts of
+// a note apart by their links: v2.3.0 dropped an item without a number from the list of numbers,
+// so that its neighbour took its place, gave it the review of any item with the word "undefined"
+// in it, and lost features that hold a `---` line. A status or a name with line breaks goes on one
+// line.
 const DIFFERENCES = [
+    ["**Status:** ${payload.status}", "**Status:** ${String(payload.status).replace(/\\s+/g, ' ')}"],
+    ["### ${item.name}", "### ${/\\n/.test(item.name) ? item.name.replace(/\\s+/g, ' ') : item.name}"],
+    [
+        "            .map(unescapeInlineValue)\n            .filter(Boolean);",
+        "            .map(unescapeInlineValue);"
+    ],
+    [
+        "const itemBlock = blocks.find(block => block.includes(item.asin) &&",
+        "const itemBlock = blocks.find(block => block.includes(`asin=${item.asin})`) &&"
+    ],
+    [
+        "        const blocks = content.split(/\\r?\\n---\\r?\\n/);\n\n        for (let i = 0; i < parsedAsins.length; i++) {\n            const asin = parsedAsins[i];",
+        "        const blocks = content.split(/\\r?\\n(?=### )/);\n\n        for (let i = 0; i < parsedAsins.length; i++) {\n            const asin = parsedAsins[i];\n            if (!asin) continue;"
+    ],
     [
         "                const autoRating = defaultRatingForAsin(item.asin);",
         "                const autoRating = Number((/\\*\\*Rating:\\*\\*[ \\t]*([1-3])(?!\\d)/.exec(templateReviewContent) || [])[1]) || null;"
@@ -393,9 +411,12 @@ async function both(opts, script, { compareLogs = false } = {}) {
             }
             if (compareLogs) {
                 const logs = (await ctx.call('GET', '/api/logs', undefined, {}, { record: false })).json;
-                // Repeats of one line (the waiting ticks) collapse: how many land
-                // before the watchdog depends on timer jitter, not on the server.
-                result.logs = logs.lines.map((l) => maskString(l.text, ctx)).filter((l, i, a) => i === 0 || l !== a[i - 1]);
+                // How many waiting ticks land between two steps depends on how busy the
+                // computer is, not on the server. The stalled run always has some.
+                const lines = logs.lines.map((l) => maskString(l.text, ctx));
+                const tick = (l) => l.startsWith('…waiting for extension: ');
+                result.ticks = lines.filter((l) => tick(l) && l.includes(': 0 client lines, 0 orders'))[0] ?? 'none';
+                result.logs = lines.filter((l, i, a) => !tick(l) && (i === 0 || l !== a[i - 1]));
             }
             return result;
         } finally {

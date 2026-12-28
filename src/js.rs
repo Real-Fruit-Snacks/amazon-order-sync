@@ -626,6 +626,7 @@ impl Match {
     pub fn group<'a>(&self, s: &'a str, i: usize) -> Option<&'a str> {
         self.groups.get(i).copied().flatten().map(|(a, b)| &s[a..b])
     }
+    #[cfg(test)]
     pub fn text<'a>(&self, s: &'a str) -> &'a str {
         &s[self.start..self.end]
     }
@@ -675,45 +676,6 @@ pub fn replace_with(r: &Re, s: &str, global: bool, mut f: impl FnMut(&Match, &st
 
 pub fn replace_str(r: &Re, s: &str, global: bool, with: &str) -> String {
     replace_with(r, s, global, |_, _| with.to_string())
-}
-
-/// `s.split(re)`; capturing groups land in the output like JS.
-pub fn split(r: &Re, s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut last = 0;
-    for m in find_all(r, s) {
-        if m.end == m.start && (m.start == 0 || m.start == s.len()) {
-            continue;
-        }
-        out.push(s[last..m.start].to_string());
-        for (a, b) in m.groups.iter().skip(1).flatten() {
-            out.push(s[*a..*b].to_string());
-        }
-        last = m.end;
-    }
-    out.push(s[last..].to_string());
-    out
-}
-
-/// String.prototype.lastIndexOf(needle, from) on byte offsets.
-pub fn last_index_of(hay: &str, needle: &str, from: usize) -> Option<usize> {
-    let limit = (from + needle.len()).min(hay.len());
-    let mut lim = limit;
-    while !hay.is_char_boundary(lim) {
-        lim -= 1;
-    }
-    hay[..lim].rfind(needle)
-}
-
-pub fn index_of(hay: &str, needle: &str, from: usize) -> Option<usize> {
-    if from > hay.len() {
-        return if needle.is_empty() { Some(hay.len()) } else { None };
-    }
-    let mut f = from;
-    while !hay.is_char_boundary(f) {
-        f += 1;
-    }
-    hay[f..].find(needle).map(|i| i + f)
 }
 
 // ---------------------------------------------------------------------------
@@ -811,13 +773,6 @@ mod tests {
         let s = "**Rating:** 45\n**Rating:** 4";
         assert_eq!(find(r, s).unwrap().group(s, 1), Some("4"));
         assert_eq!(find(r, s).unwrap().start, 15);
-    }
-
-    #[test]
-    fn split_keeps_captures() {
-        let r = re(r"(\r?\n---\r?\n)", "");
-        let parts = split(r, "a\n---\nb\r\n---\r\nc");
-        assert_eq!(parts, vec!["a", "\n---\n", "b", "\r\n---\r\n", "c"]);
     }
 
     #[test]

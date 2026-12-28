@@ -114,12 +114,10 @@ pub fn start(on_shutdown: Arc<dyn Fn() + Send + Sync>) -> Result<Arc<Running>, S
     let headless = make_headless(&cfg);
 
     acquire_instance_lock(&cfg.notes_path, cfg.port).map_err(StartError::Locked)?;
-    store.ensure_folder_exists("Orders");
-    store.record_earlier_drafts();
-
     let server = match tiny_http::Server::http(("127.0.0.1", cfg.port)) {
         Ok(s) => Arc::new(s),
         Err(e) => {
+            release_instance_lock(&cfg.notes_path);
             let in_use = e
                 .downcast_ref::<std::io::Error>()
                 .map(|io| io.kind() == std::io::ErrorKind::AddrInUse)
@@ -127,6 +125,9 @@ pub fn start(on_shutdown: Arc<dyn Fn() + Send + Sync>) -> Result<Arc<Running>, S
             return Err(if in_use { StartError::PortInUse(cfg.port) } else { StartError::Bind(e.to_string()) });
         }
     };
+    // Not before the port is ours: another server there can have the same notes.
+    store.ensure_folder_exists("Orders");
+    store.record_earlier_drafts();
     let bound = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(cfg.port);
     let app = Arc::new(App {
         store: Arc::clone(&store),

@@ -164,7 +164,7 @@ pub fn load() -> Result<Config, String> {
 }
 
 /// A supported store, written as `amazon.de` or `www.amazon.de`.
-fn marketplace(v: Option<&Value>) -> Option<&'static str> {
+pub fn marketplace(v: Option<&Value>) -> Option<&'static str> {
     let name = js::trim(v?.as_str()?).to_lowercase();
     let name = name.strip_prefix("www.").unwrap_or(&name);
     MARKETPLACES.into_iter().find(|m| *m == name)

@@ -964,7 +964,7 @@ async function extractAndSyncOrdersPass(isAuto, restored) {
             const statusElements = Array.from(card.querySelectorAll('.a-text-bold, h2, h3, .a-size-medium, .js-shipment-info-container span, .a-color-success, .a-color-state'));
             const statusCandidate = statusElements.find(el => el.textContent.match(/Arriving|Delivered|Shipped|Expected|Out for delivery|Now expected|Return window/i));
             if (statusCandidate) {
-                status = statusCandidate.textContent.trim();
+                status = statusCandidate.textContent.replace(/\s+/g, ' ').trim();
             }
 
             const items = [];
@@ -981,7 +981,7 @@ async function extractAndSyncOrdersPass(isAuto, restored) {
                     if (!seenAsins.has(asin)) {
                         seenAsins.add(asin);
                         const img = link.querySelector('img');
-                        const name = img ? img.alt : link.textContent.trim() || `Product ${asin}`;
+                        const name = (img ? img.alt : link.textContent).replace(/\s+/g, ' ').trim() || `Product ${asin}`;
                         const image = img ? img.src : '';
                         
                         let is_reviewed = false;
@@ -1128,7 +1128,8 @@ async function extractAndSyncOrdersPass(isAuto, restored) {
                 sentCount++;
                 logStatus(`[Server] Successfully synced Order ${orderId}!`);
             } else {
-                logStatus(`[Server] Failed to sync Order ${orderId} (HTTP status ${syncResponse.status}).`);
+                const why = await syncResponse.json().then(body => body.error, () => '');
+                logStatus(`[Server] Failed to sync Order ${orderId} (HTTP status ${syncResponse.status}). ${why || ''}`.trim());
             }
 
             // v1.7.0 (§18.2): maxOrders cap — stop after N orders POSTed; the

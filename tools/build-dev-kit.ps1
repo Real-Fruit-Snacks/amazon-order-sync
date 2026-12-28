@@ -234,7 +234,7 @@ offline = true
     $pwshVer = Get-Output 'pwsh' @('-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()')
     $urls.PWSH_URL = 'https://github.com/PowerShell/PowerShell/releases/latest'
     if ($pwshVer -match '^\d+\.\d+\.\d+$') {
-        $u = "https://github.com/PowerShell/PowerShell/releases/download/v$pwshVer/PowerShell-$pwshVer-win-x64.msi"
+        $u = "https://github.com/PowerShell/PowerShell/releases/download/v$pwshVer/PowerShell-$pwshVer-win-x64.zip"   # 7.7 has no .msi any more
         if (Test-Url $u) { $urls.PWSH_URL = $u }
     } else { $pwshVer = '7' }
     if (-not $gitVer) { $gitVer = 'any' }

@@ -1520,7 +1520,7 @@ test('39. client-log: [ext]-prefixed lines in /api/logs, 400 on bad payloads', a
 // setFrontmatterArrayValue must not erase siblings — votes for index 1 then
 // index 0 leave BOTH entries in the note.
 test('41. descending vote writes: index 1 then index 0 keeps both votes (S2)', async () => {
-    const orderId = '111-8888888-1111111';
+    const orderId = '111-8888888-4141414';
     const asin1 = 'B0VSEQ001X';
     const asin2 = 'B0VSEQ002X';
     const mkItem = (asin, name) => ({
@@ -1694,7 +1694,7 @@ test('45. /api/check: unknown incomplete, synced complete with existingItems, mi
     const missing = await api('/api/check');
     assert.equal(missing.status, 400);
 
-    const orderId = '111-5555555-1111111';
+    const orderId = '111-4545454-1111111';
     const asin = 'B0CHECK001X';
     const syncRes = await api('/api/sync', postJson({
         order_id: orderId,
@@ -2403,6 +2403,26 @@ test('64. instance lock: live-pid refuse, stale takeover, clean exit removes, en
     await assert.rejects(fsp.lstat(lockPath), /ENOENT/, 'clean shutdown removes the lockfile');
 });
 
+test('a server that finds its port taken leaves the notes folder alone', async (t) => {
+    const other = net.createServer();
+    await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+    t.after(() => other.close());
+    const notes = path.join(tmpDir, 'notes-port-taken');
+    const configPath = path.join(tmpDir, 'config-port-taken.json');
+    await fsp.writeFile(configPath, JSON.stringify({ notesPath: notes, geminiApiKey: '', port: other.address().port }));
+    const proc = spawn(...serverCommand(), {
+        env: { ...process.env, AMAZON_SYNC_CONFIG: configPath, GEMINI_API_KEY: '' },
+        stdio: ['ignore', 'ignore', 'pipe']
+    });
+    t.after(() => proc.kill('SIGKILL'));
+    let stderr = '';
+    proc.stderr.on('data', d => { stderr += d; });
+    const code = await new Promise(resolve => proc.once('close', resolve));
+    assert.equal(code, 1, stderr);
+    assert.match(stderr, /is already in use/);
+    // The other one may be serving the same notes.
+    assert.deepEqual(await fsp.readdir(notes), []);
+});
 
 // Case 66 (v1.8.5): both spawn paths pass --disable-extensions-except so a
 // duplicate extension copy persisted in the profile can't double-scrape.
