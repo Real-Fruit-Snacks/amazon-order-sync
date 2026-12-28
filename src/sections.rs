@@ -44,6 +44,8 @@ const BARE_CHECKBOX: &str = r"^[ \t]*(?:[-*+][ \t]+)?(?=Posted to Amazon\?[ \t]*
 const LINK: &str = r"\[[^\]\n]*\]\([^)\n]*create-review[^)\n]*\)|\S*create-review\S*[?&]asin=\S*|\[[^\]\n]*Leave a Review on Amazon\]|^[^A-Za-z\n]*Leave a Review on Amazon[ \t]*$";
 /// A picture as the app writes it: its own copy, or the address it could not load.
 const PICTURE: &str = r"^!\[image\]\((?:null|undefined|data:[^)]*|(?:[a-z]+:)?//[^)]*|(?:\.\./)*assets/[^)]*)?\)[ \t]*$";
+/// The app's own copy, as the app writes it.
+const COPY: &str = r"^!\[image\]\((?:\.\./)*assets/[^/)]*\.[A-Za-z0-9]+\)[ \t]*$";
 /// One of a file in the notes folder, in any way that editors write it.
 const LOCAL_PICTURE: &str =
     r#"^!(?:\[[^\]\n]*\]\([ \t]*<?([^)>:"\n]*?)>?(?:[ \t]+"[^"\n]*")?[ \t]*\)|\[\[([^\]|:\n]*)(?:\|[^\]\n]*)?\]\])[ \t]*$"#;
@@ -177,10 +179,14 @@ fn local_picture(line: &str) -> Option<&str> {
     Some(&line[start..end])
 }
 
-/// The number that a picture is named after, as the app's own copies are.
+/// The number that a picture is named after, as the app's own copies are: nothing but the number and
+/// one of the types that the app saves. In a line just as the app writes it, the type can be another
+/// one, as in the first versions, and the name of an item without a number is empty.
 fn number_in_picture(line: &str) -> Option<&str> {
-    let (name, _) = local_picture(line)?.rsplit(['/', '\\']).next()?.split_once('.')?;
-    Some(number(name, &[]))
+    let (name, kind) = local_picture(line)?.rsplit(['/', '\\']).next()?.rsplit_once('.')?;
+    let number = number(name, &[]);
+    let saved = !number.is_empty() && crate::store::asset_type(&kind.to_lowercase()).is_some();
+    (saved || js::test(re(COPY, ""), line)).then_some(number)
 }
 
 fn is(asin: &str, number: &str) -> bool {

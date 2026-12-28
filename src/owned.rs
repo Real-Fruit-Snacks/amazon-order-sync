@@ -211,7 +211,8 @@ pub fn check(old: &str, new: &str, changes: &[Change]) -> Result<(), String> {
             });
         if !read {
             let review = format!("{}\n{}", title, text);
-            let label = || review.lines().find(|line| line.contains("**Rating:**") || line.contains("**Title:**"));
+            let label =
+                || review.lines().find(|line| ["**Rating:**", "**Title:**", "**Review:**"].iter().any(|label| line.contains(label)));
             let part = sections::part_in(&review).or_else(label).unwrap_or(title);
             return Err(format!(
                 "the review has a line that the app would take for a part of the note: \"{}\". Change it, then try again.",

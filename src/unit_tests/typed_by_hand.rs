@@ -237,6 +237,161 @@ fn a_picture_named_after_the_product_is_the_products() {
 }
 
 #[test]
+fn a_file_of_ones_own_in_the_place_of_the_picture_stays() {
+    for line in [
+        "![[{}.md]]",
+        "![[{}.my-own-photo.jpg]]",
+        "![My damage report]({}.cracked.jpg)",
+        "![image](../../assets/{}.cracked.jpg)",
+        "![receipt]({}.pdf)",
+        "![[.png]]",
+        "![]( .jpg)",
+    ] {
+        for asin in [A, ""] {
+            let v = Vault::new("own-file");
+            let items = [("Lamp", asin), BULB];
+            assert_eq!(v.sync_items(&items).0, 200);
+            let line = line.replace("{}", A);
+            v.edit(|t| t.replacen("![image]()", &line, 1));
+            let before = v.text();
+            v.refuses(v.sync_items(&items), &before, &line.replace("../", ""));
+            // Also when the order no longer has the product.
+            v.sync_items(&[BULB]);
+            assert!(v.text().contains(&line), "{}", v.text());
+        }
+    }
+    // What the app has written itself goes with the product: the types that the first versions took from
+    // the address, and the picture of a gift card, which has no number to be named after.
+    for (asin, line) in
+        [(A, "![image](../../assets/{}.jfif)"), ("", "![image](../../assets/.png)"), ("", "![image](../../assets/null.jpg)")]
+    {
+        let v = Vault::new("app-file");
+        let items = [("Lamp", asin), BULB];
+        assert_eq!(v.sync_items(&items).0, 200);
+        v.edit(|t| t.replacen("![image]()", &line.replace("{}", A), 1));
+        syncs(&v, &items);
+        assert!(v.text().contains("### Lamp\n\n![image]()\n"), "{}", v.text());
+    }
+}
+
+/// Only at the start of its line, or behind another label, it is more than a word.
+#[test]
+fn a_label_within_a_sentence_is_one_of_its_words() {
+    let sentence = "I give it a **Rating:** 2 because it broke.";
+    for (review, title, words, stars) in [
+        (format!("**Rating:** 4\n**Title:** Mine\n**Review:** {}", sentence), "Mine", sentence, "4"),
+        (format!("**Rating:** \n**Title:** Mine\n**Review:** {}", sentence), "Mine", sentence, ""),
+        (
+            format!("**Rating:** \n**Title:** Mine\n**Review:** First.\n{}\nLast.", sentence),
+            "Mine",
+            &format!("First.\n{}\nLast.", sentence),
+            "",
+        ),
+        (format!("{}\n**Rating:** \n**Review:** ", sentence), "", sentence, ""),
+        ("**Rating:** \n**Review:** The **Title:** of it is wrong.".into(), "", "The **Title:** of it is wrong.", ""),
+        ("My **Title:** says it.\n**Rating:** 3\n**Review:** ".into(), "", "My **Title:** says it.", "3"),
+        ("My **Review:** of it.\n**Rating:** 3".into(), "", "My **Review:** of it.", "3"),
+        // Behind another label, or its value, it is one.
+        ("**Rating:** 4 **Title:** Mine **Review:** My words.".into(), "Mine", "My words.", "4"),
+        ("**Title:** Mine **Review:** My words.\n**Rating:** 4".into(), "Mine", "My words.", "4"),
+        ("- **Rating:** 4\n- **Title:** Mine\n- **Review:** My words.".into(), "Mine", "My words.", "4"),
+        ("**Rating:** \n**Title:** Mine\n**Review:** **Rating:** 2\nMy words.".into(), "Mine", "My words.", "2"),
+    ] {
+        let v = with_review("sentence", &review);
+        let shown = |v: &Vault| {
+            let a = v.item(A);
+            ["reviewTitle", "reviewText", "draftRating"].map(|name| a[name].as_str().unwrap().to_string())
+        };
+        // Words above an empty label go behind it.
+        syncs(&v, &[LAMP, BULB]);
+        assert_eq!(shown(&v), [title, words, stars], "{}", v.text());
+        // What the dashboard shows can be saved as it is.
+        let save = json!({ "asin": A, "orderId": "7-1", "title": title, "text": words });
+        assert_eq!(v.answer("/api/save-review", save), (200, String::new()), "{}", v.text());
+        assert_eq!(shown(&v), [title, words, stars], "{}", v.text());
+        assert_eq!(v.text().matches("because it broke.").count(), words.matches("because it broke.").count(), "{}", v.text());
+    }
+    // It does not make the app add a line for the stars either.
+    let v = with_review("sentence-alone", &format!("**Title:** Mine\n**Review:** {}", sentence));
+    let save = json!({ "asin": A, "orderId": "7-1", "title": "Mine", "text": "Other words." });
+    assert_eq!(v.answer("/api/save-review", save), (200, String::new()));
+    assert!(v.text().contains(")\n\n**Title:** Mine\n**Review:** Other words.\n"), "{}", v.text());
+}
+
+#[test]
+fn an_empty_label_is_not_a_review() {
+    for (review, title, words) in [
+        ("**Review:** \n**Title:** ", "", ""),
+        ("**Title:** Mine\n**Review:** \n**Rating:** ", "Mine", ""),
+        ("**Title:** Mine\n**Review:** My words.\n**Rating:** ", "Mine", "My words."),
+        ("**Title:** Mine\n**Review:** \n**Rating:** \n\nMy words.", "Mine", "My words."),
+    ] {
+        let v = with_review("empty-label", review);
+        for _ in 0..2 {
+            assert_eq!((&v.item(A)["reviewTitle"], &v.item(A)["reviewText"]), (&json!(title), &json!(words)), "{}", v.text());
+            let offered = v.form(A).map(|form| form["text"].clone());
+            assert!(offered.is_none() || offered == Some(json!(words)) && !words.is_empty(), "{:?}", offered);
+            assert_eq!(v.sync(), 200);
+        }
+    }
+}
+
+#[test]
+fn a_rating_that_the_app_cannot_read_stays_as_it_was_typed() {
+    for typed in ["8/10", "9/10", "10/10", "0", "6", "7 stars", "4"] {
+        let line = format!("**Rating:** {}\n", typed);
+        // An empty review, and one that came from Amazon before the stars were typed.
+        for from_amazon in [false, true] {
+            let v = Vault::new("odd-rating");
+            if from_amazon {
+                assert_eq!(v.answer("/api/review-check-result", found_on_amazon(A, Value::Null)), (200, String::new()));
+                assert_eq!(v.mark(A, false), 200);
+                v.edit(|t| t.replacen("**Title:** On Amazon", &format!("{}**Title:** On Amazon", line), 1));
+            } else {
+                v.edit(|t| t.replacen("**Rating:** \n", &line, 1));
+            }
+            let mut items = Vault::items();
+            for (name, value) in [("is_reviewed", json!(true)), ("review_title", json!("Newer")), ("review_text", json!("Newer text."))] {
+                items[0][name] = value;
+            }
+            for _ in 0..2 {
+                assert_eq!(v.answer("/api/sync", order("7-1", items.clone())), (200, String::new()), "{}", v.text());
+                assert_eq!((&v.item(A)["reviewText"], &v.item(A)["posted"]), (&json!("Newer text."), &json!(true)));
+                assert_eq!(v.text().matches(&line).count(), 1, "{}", v.text());
+            }
+        }
+    }
+}
+
+/// Such a line would be gone from the words, so the app names it.
+#[test]
+fn a_text_with_an_empty_label_is_not_saved() {
+    let v = Vault::written("label-saved");
+    for label in ["**Rating:**", "**Title:**", "**Review:**"] {
+        let before = v.text();
+        let save = json!({ "asin": A, "orderId": "7-1", "title": "Mine", "text": format!("First.\n{}\nLast.", label) });
+        v.refuses(v.answer("/api/save-review", save), &before, &format!("a part of the note: \"{}\"", label));
+    }
+}
+
+/// The draft goes below the line, and the app asks for it once.
+#[test]
+fn a_draft_leaves_a_rating_that_the_app_cannot_read() {
+    let mock = Mock::new(|_, _, _| draft_reply("Drafted", "The words of the draft."));
+    let t = TempDir::new("odd-draft");
+    sync(&store_with(t.path(), json!({})), order("7-1", Vault::items()));
+    let mut store = store_with(t.path(), json!({ "geminiApiKey": "fake-key" }));
+    store.gemini_endpoint = endpoint(&mock.url);
+    let file = store.find_order_file("7-1").unwrap();
+    store.overwrite(&file, &note_text(&store, "7-1").replacen("**Rating:** \n", "**Rating:** 8/10\n", 1)).unwrap();
+    for _ in 0..2 {
+        sync(&store, order("7-1", Vault::items()));
+        assert!(note_text(&store, "7-1").contains("**Rating:** 8/10\n**Title:** Drafted\n"), "{}", note_text(&store, "7-1"));
+    }
+    assert_eq!(mock.calls.lock().unwrap().len(), 2, "one for each product");
+}
+
+#[test]
 fn features_that_read_like_a_link_or_a_checkbox_do_no_harm() {
     let features = [
         "- [ ] Posted to Amazon?".to_string(),
@@ -357,21 +512,21 @@ fn a_month_that_is_a_link_is_named() {
 }
 
 #[cfg(windows)]
-fn link_folder(to: &Path, at: &Path) {
+pub(super) fn link_folder(to: &Path, at: &Path) {
     let path = |path: &Path| path.to_string_lossy().replace('/', "\\");
     let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J", &path(at), &path(to)]).output().unwrap();
     assert!(made.status.success(), "{:?}", made);
 }
 #[cfg(windows)]
-fn remove_link(at: &Path) {
+pub(super) fn remove_link(at: &Path) {
     std::fs::remove_dir(at).unwrap();
 }
 #[cfg(not(windows))]
-fn link_folder(to: &Path, at: &Path) {
+pub(super) fn link_folder(to: &Path, at: &Path) {
     std::os::unix::fs::symlink(to, at).unwrap();
 }
 #[cfg(not(windows))]
-fn remove_link(at: &Path) {
+pub(super) fn remove_link(at: &Path) {
     std::fs::remove_file(at).unwrap();
 }
 

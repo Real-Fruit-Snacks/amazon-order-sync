@@ -26,6 +26,7 @@ mod edited_notes;
 mod kept_words;
 mod typed_by_hand;
 mod untidy_notes;
+mod writing_notes;
 
 // ---------------------------------------------------------------------------
 // Helpers

@@ -246,6 +246,7 @@ const RATING: &str =
 /// The parts of a review, with their labels. This is the only place that says what in a review is its
 /// rating, its title and its words. The app puts each label at the start of a line, so that is where
 /// they are looked for first. A rating or a title counts below the words when there is none above.
+/// Within a sentence a label is one of the words.
 pub struct Parts {
     /// Without the app's prompt, and with plain line ends.
     review: String,
@@ -260,7 +261,14 @@ impl Parts {
     pub fn of(review: &str) -> Parts {
         let review = without_placeholder(&review.replace("\r\n", "\n"));
         let at_start = |name: &str, text: &str| find(re(&format!(r"^[ \t]*\*\*{}:\*\*", name), "m"), text).map(|m| m.start);
-        let label = |name: &str, to: usize| at_start(name, &review[..to]).or_else(|| review[..to].find(&format!("**{}:**", name)));
+        // At the start of its line but for signs such as a bullet, or behind another label there.
+        let counts = |at: &usize| {
+            let before = review[..*at].rsplit('\n').next().unwrap_or("");
+            let before = before.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_end();
+            matches!(before, "" | "Review:**") || before.starts_with("Rating:**") || before.starts_with("Title:**")
+        };
+        let beside = |name: &str, to: usize| review[..to].match_indices(&format!("**{}:**", name)).map(|(at, _)| at).find(counts);
+        let label = |name: &str, to: usize| at_start(name, &review[..to]).or_else(|| beside(name, to));
         let line = |at: usize, to: usize| at..review[at..to].find('\n').map_or(to, |end| at + end);
         let all = review.len();
         let words = label("Review", all);
@@ -271,7 +279,7 @@ impl Parts {
         let ratings = js::find_all(re(RATING, "g"), &review);
         let says = |m: &&Match| !js::trim(m.group(&review, 1).unwrap_or("")).is_empty();
         let apart = |m: &&Match| title.as_ref().is_none_or(|title| !title.contains(&m.start));
-        let rating = ratings.iter().filter(says).find(apart).map(|m| m.start..m.end);
+        let rating = ratings.iter().filter(says).filter(|m| counts(&m.start)).find(apart).map(|m| m.start..m.end);
         Parts { rating, title, words: words.map(|at| at..all), review }
     }
     /// What is in `range`, without these parts and the lines that they leave empty.
@@ -295,7 +303,7 @@ impl Parts {
         self.title.as_ref().map_or("", |title| without_label(&self.review[title.clone()]))
     }
     pub fn words(&self) -> String {
-        let words = |words: &Range<usize>| without_label(&self.without(words.clone(), &[&self.rating, &self.title])).to_string();
+        let words = |words: &Range<usize>| without_labels(without_label(&self.without(words.clone(), &[&self.rating, &self.title])));
         self.words.as_ref().map_or(String::new(), words)
     }
     /// The rating as it is written, with its label.
@@ -370,7 +378,7 @@ pub fn earlier_draft_key(text: &str) -> Option<String> {
 pub fn own_review(section: &str) -> Option<String> {
     let parts = Parts::of(section);
     let rest = parts.rest();
-    let worded = !without_labels(&parts.words()).is_empty();
+    let worded = !parts.words().is_empty();
     if worded || rest.is_empty() {
         return (worded || !parts.title().is_empty()).then_some(parts.review);
     }
@@ -696,7 +704,7 @@ pub fn review_lines(title: &str, text: &str) -> String {
 /// does what somebody typed among the labels: the dashboard does not show that.
 pub fn with_review(section: &Section, title: &str, text: &str, rating: Option<f64>) -> String {
     let parts = Parts::of(section.review());
-    let empty = || section.review().contains("**Rating:**").then(|| "**Rating:** ".to_string());
+    let empty = || js::test(re(r"^[ \t]*\*\*Rating:\*\*", "m"), section.review()).then(|| "**Rating:** ".to_string());
     let rating = rating.map(|r| format!("**Rating:** {}", normalize_rating(r))).or(parts.rating().map(String::from)).or_else(empty);
     let (new, rest) = (review_lines(title, text), parts.rest());
     let (title, words) = new.split_once('\n').unwrap_or_default();

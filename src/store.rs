@@ -731,8 +731,9 @@ impl Store {
         }
         // When the note was saved in the dashboard, in an editor or by another computer meanwhile,
         // or has only now arrived, start again from what it says now, without another draft.
+        let mut pictures = Vec::new();
         for n in 0..5 {
-            match self.try_order(payload, items.clone(), &order_id, generate_drafts && n == 0, only_new) {
+            match self.try_order(payload, items.clone(), &order_id, generate_drafts && n == 0, only_new, &mut pictures, n == 4) {
                 Err(Stop::Changed) if only_new => return Ok(false),
                 Err(Stop::Changed) => {}
                 Err(Stop::Why(why)) => return Err(why),
@@ -742,6 +743,9 @@ impl Store {
         Err(format!("Order-{}.md was not changed, because another program keeps writing to it. Sync again.", order_id))
     }
 
+    /// In the `last` try no other request can change the note between the first look and the write. It
+    /// takes the `pictures` of the one before, so that nobody waits for them.
+    #[allow(clippy::too_many_arguments)]
     fn try_order(
         &self,
         payload: &Value,
@@ -749,7 +753,10 @@ impl Store {
         order_id: &str,
         generate_drafts: bool,
         only_new: bool,
+        pictures: &mut Vec<Option<Value>>,
+        last: bool,
     ) -> Result<bool, Stop> {
+        let editing = last.then(|| self.edit());
         let mut folder = "Orders".to_string();
         if js_truthy(prop(payload, "date")) {
             if let Some(t) = jsdate::parse(&to_str(prop(payload, "date")).replacen("Ordered on ", "", 1)) {
@@ -760,11 +767,13 @@ impl Store {
         // No walk through the notes follows a link, so a note behind one would not be seen again.
         let above: Vec<&str> = folder.match_indices('/').map(|(at, _)| &folder[..at]).chain([&folder[..]]).collect();
         let is_link = |dir: &&&str| **dir != "Orders" && self.vault_path(dir).symlink_metadata().is_ok_and(|md| md.is_symlink());
-        if let Some(dir) = above.iter().find(is_link) {
-            return Err(
-                format!("{} in your notes folder is a link to another folder. Make it a folder of its own, then sync again.", dir).into()
-            );
-        }
+        let no_links = || match above.iter().find(is_link) {
+            Some(dir) => {
+                Err(format!("{} in your notes folder is a link to another folder. Make it a folder of its own, then sync again.", dir))
+            }
+            None => Ok(()),
+        };
+        no_links()?;
         self.ensure_folder_exists(&folder);
         let note = format!("Order-{}.md", order_id);
         let file_path = self.vault_path(&folder).join(&note);
@@ -818,14 +827,15 @@ impl Store {
         // costs neither.
         let mut extras = Vec::new();
         let mut changes = Vec::new();
-        // The items that get a draft, with the stars in their review and the line with these.
+        // The items that get a draft, with the stars in their review and the line with these. When
+        // nobody can tell how many stars a line means, it still stays.
         let mut undrafted = Vec::new();
         let mut imported = Vec::new();
         for (n, (item, place)) in items.iter().zip(&placed).enumerate() {
             let section = place.map(|place| &layout.sections[place]);
             let asin = notes::sanitize_id(prop(item, "asin"));
             let written = section.map_or("", Section::review);
-            let mut stars = notes::written_rating(written).zip(notes::rating_line(written));
+            let mut stars = (notes::written_rating(written), notes::rating_line(written));
             let own = notes::own_review(written);
             let title_ok = js_truthy(prop(item, "review_title")) && prop(item, "review_title") != Some(&json!("Unknown"));
             let text_ok = js_truthy(prop(item, "review_text")) && prop(item, "review_text") != Some(&json!("Unknown"));
@@ -847,7 +857,7 @@ impl Store {
                     change.drops.push(What::Words);
                 }
                 if notes::made_up_stars(written) {
-                    stars = None;
+                    stars = (None, None);
                     change.drops.push(What::Stars);
                 }
                 if is_draft {
@@ -856,7 +866,7 @@ impl Store {
             }
             let review = if import {
                 let (title, text) = (to_str_or_empty(prop(item, "review_title")), to_str_or_empty(prop(item, "review_text")));
-                let review = with_rating(stars.map(|(_, line)| line), &title, &text);
+                let review = with_rating(stars.1, &title, &text);
                 imported.push((asin, notes::review_lines(&title, &text)));
                 change.review = Some((title, text, None));
                 review
@@ -921,11 +931,17 @@ impl Store {
         check_note(&file_path, &existing, &build(&file_path, &extras), &changes)?;
 
         let context = self.update_review_context(&items[..listed]);
+        if !last {
+            pictures.clear();
+        }
         for (n, (item, extra)) in items.iter().zip(&mut extras).enumerate() {
             let image = prop(item, "image");
-            extra.image = if n < listed { self.download_image(image, prop(item, "asin")) } else { image.cloned() };
+            if n == pictures.len() && n < listed {
+                pictures.push(self.download_image(image, prop(item, "asin")));
+            }
+            extra.image = if n < listed { pictures[n].clone() } else { image.cloned() };
         }
-        for (n, stars) in undrafted {
+        for (n, (rating, line)) in undrafted {
             let item = &items[n];
             let (asin_key, asin) = (to_str_or_empty(prop(item, "asin")), notes::sanitize_id(prop(item, "asin")));
             let top: Vec<String> = context
@@ -934,7 +950,6 @@ impl Store {
                 .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
                 .unwrap_or_default();
             let kept = self.prepare_draft_record().and_then(|_| {
-                let (rating, line) = stars.unzip();
                 let draft = self.generate_review(&ReviewItem::from_payload(item), rating, &top, "balanced", None);
                 if js_truthy(Some(&draft.text)) {
                     let (title, text) = (to_str(Some(&draft.title)), notes::safe_review_text(&to_str(Some(&draft.text))));
@@ -956,7 +971,8 @@ impl Store {
 
         // Images and drafts take time, and the note can have changed. It may have moved to another
         // folder.
-        let _editing = self.edit();
+        let _editing = editing.unwrap_or_else(|| self.edit());
+        no_links()?;
         let now = find();
         if only_new && now.is_some() {
             return Ok(false);
@@ -970,7 +986,13 @@ impl Store {
         if !same {
             return Err(Stop::Changed);
         }
-        self.replace_note(now.as_deref(), &file_path, &existing, &|target| build(target, &extras), &changes)?;
+        if now.as_ref() == Some(&file_path) && build(&file_path, &extras) == existing {
+            // Nothing to write. The dashboard goes by the time of the file to say when the last sync was.
+            let file = std::fs::File::options().write(true).open(&file_path);
+            let _ = file.and_then(|file| file.set_modified(std::time::SystemTime::now()));
+        } else {
+            self.replace_note(now.as_deref(), &file_path, &existing, &|target| build(target, &extras), &changes)?;
+        }
         self.remember_posted(&file_path, &imported);
         Ok(true)
     }
@@ -1001,7 +1023,9 @@ impl Store {
             }
         };
         let written = swap::replace(target, from.map(|_| old), &text);
-        if let (Err(_), Some(from)) = (&written, from.filter(|from| *from != target)) {
+        // A note that is only half there stays beside the copy that has all of it.
+        let whole = matches!(written, Err(swap::Failed::Changed | swap::Failed::Io(_)));
+        if let Some(from) = from.filter(|from| whole && *from != target) {
             if let Err(e) = swap::rename_new(target, from) {
                 elog!("Failed to move file back to its folder: {}", e);
             }
@@ -1009,8 +1033,11 @@ impl Store {
         [from, Some(target)].into_iter().flatten().for_each(|path| self.forget(path));
         written.map_err(|e| match e {
             swap::Failed::Changed => Stop::Changed,
-            swap::Failed::Io(e) => Stop::Why(io_msg(&e)),
-            swap::Failed::Half(why) => Stop::Why(why),
+            swap::Failed::Io(e) => {
+                let from_system = if e.raw_os_error().is_some() { "the app could not write to it: " } else { "" };
+                Stop::Why(format!("{} was not written, because {}{}", file_name_str(target), from_system, io_msg(&e)))
+            }
+            swap::Failed::Half(why) => Stop::Why(format!("{}: {}", file_name_str(target), why)),
         })
     }
 

@@ -711,7 +711,12 @@ fn a_note_that_cannot_be_finished_leaves_a_whole_copy() {
     std::fs::write(&note, "old words").unwrap();
     // Neither the new text nor the old one can be written.
     for name in ["Order-7-1 (copy).txt", "Order-7-1 (copy 2).txt"] {
-        let failed = swap::write_over(&note, "old words", "old words and new ones", |path| std::fs::File::open(path));
+        let failed = swap::write_over(
+            &note,
+            "old words",
+            "old words and new ones",
+            swap::Disk { open: |path| std::fs::File::open(path), ..swap::DISK },
+        );
         let Err(swap::Failed::Half(why)) = failed else { panic!("{:?}", failed) };
         assert!(why.contains(name), "{}", why);
         assert_eq!(std::fs::read_to_string(dir.path().join(name)).unwrap(), "old words and new ones");
@@ -729,16 +734,24 @@ fn nobody_else_changes_a_file_that_is_being_written() {
     let dir = TempDir::new("alone");
     let note = dir.path().join("a.md");
     fs::write(&note, "one").unwrap();
-    let written = swap::write_over(&note, "one", "two", |note| {
-        let file = swap::open(note)?;
-        let theirs = note.with_file_name("theirs");
-        fs::write(&theirs, "theirs").unwrap();
-        assert!(fs::write(note, "theirs").is_err() && fs::File::options().append(true).open(note).is_err());
-        assert!(fs::rename(&theirs, note).is_err() && fs::rename(note, note.with_file_name("away")).is_err());
-        assert!(fs::remove_file(note).is_err());
-        assert_eq!(fs::read_to_string(note).unwrap(), "one");
-        Ok(file)
-    });
+    let written = swap::write_over(
+        &note,
+        "one",
+        "two",
+        swap::Disk {
+            open: |note| {
+                let file = swap::open(note)?;
+                let theirs = note.with_file_name("theirs");
+                fs::write(&theirs, "theirs").unwrap();
+                assert!(fs::write(note, "theirs").is_err() && fs::File::options().append(true).open(note).is_err());
+                assert!(fs::rename(&theirs, note).is_err() && fs::rename(note, note.with_file_name("away")).is_err());
+                assert!(fs::remove_file(note).is_err());
+                assert_eq!(fs::read_to_string(note).unwrap(), "one");
+                Ok(file)
+            },
+            ..swap::DISK
+        },
+    );
     assert!(written.is_ok(), "{:?}", written);
     assert_eq!((fs::read_to_string(&note).unwrap(), fs::read_dir(dir.path()).unwrap().count()), ("two".into(), 2));
 }
