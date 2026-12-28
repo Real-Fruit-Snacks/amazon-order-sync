@@ -2403,6 +2403,26 @@ test('64. instance lock: live-pid refuse, stale takeover, clean exit removes, en
     await assert.rejects(fsp.lstat(lockPath), /ENOENT/, 'clean shutdown removes the lockfile');
 });
 
+test('a server that finds its port taken leaves the notes folder alone', async (t) => {
+    const other = net.createServer();
+    await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+    t.after(() => other.close());
+    const notes = path.join(tmpDir, 'notes-port-taken');
+    const configPath = path.join(tmpDir, 'config-port-taken.json');
+    await fsp.writeFile(configPath, JSON.stringify({ notesPath: notes, geminiApiKey: '', port: other.address().port }));
+    const proc = spawn(...serverCommand(), {
+        env: { ...process.env, AMAZON_SYNC_CONFIG: configPath, GEMINI_API_KEY: '' },
+        stdio: ['ignore', 'ignore', 'pipe']
+    });
+    t.after(() => proc.kill('SIGKILL'));
+    let stderr = '';
+    proc.stderr.on('data', d => { stderr += d; });
+    const code = await new Promise(resolve => proc.once('close', resolve));
+    assert.equal(code, 1, stderr);
+    assert.match(stderr, /is already in use/);
+    // The other one may be serving the same notes.
+    assert.deepEqual(await fsp.readdir(notes), []);
+});
 
 // Case 66 (v1.8.5): both spawn paths pass --disable-extensions-except so a
 // duplicate extension copy persisted in the profile can't double-scrape.

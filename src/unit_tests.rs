@@ -2285,6 +2285,36 @@ fn t55_login_block_survives_a_restart() {
     assert!(!headless::is_login_blocked(&st(None, None)));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_running_server_is_looked_for_only_when_the_start_fails() {
+    use crate::daemon::StartError;
+    use crate::tray::{start_or_find, Server};
+    let mock = Mock::new(|_, _, _| json_reply(200, json!({ "ok": true, "version": "1.2.3", "pid": 4 })));
+    let port = mock.server.server_addr().to_ip().unwrap().port();
+    let tries = std::cell::Cell::new(0);
+    // The start fails so many times.
+    let run = |port: u16, failures: usize| {
+        tries.set(0);
+        start_or_find(port, || {
+            tries.set(tries.get() + 1);
+            if tries.get() > failures {
+                Ok("here")
+            } else {
+                Err(StartError::Locked(format!("failure {}", tries.get())))
+            }
+        })
+    };
+    assert!(matches!(run(port, 0), Ok(Server::Here("here"))));
+    assert_eq!((tries.get(), mock.calls.lock().unwrap().len()), (1, 0));
+    assert!(matches!(run(port, 9), Ok(Server::There(h)) if h.version == "1.2.3" && h.pid == 4));
+    assert_eq!((tries.get(), mock.calls.lock().unwrap().len()), (1, 1));
+    // Nobody answers, and what was in the way has ended, or not.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    assert!(matches!(run(free, 1), Ok(Server::Here("here"))));
+    assert_eq!(run(free, 9).err().map(|e| e.to_string()), Some("failure 2".into()));
+}
+
 #[test]
 fn t64_instance_lock_acquire_release() {
     let t = TempDir::new("lock");
